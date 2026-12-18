@@ -2613,14 +2613,24 @@ func _clearance_bar(d: float) -> void:
 	root.basis = Basis.looking_at(fwd_h, Vector3.UP)
 	var w := float(_sample_near(d)["width"])
 	var mats := _sign_mats()
-	# Pasy co 0,6 m na całej szerokości jezdni, 1,2 m wysokości pomostu.
-	var n := int(ceil(w / 0.6))
+	# Żółta listwa na całą szerokość jezdni (1,2 m wysokości pomostu) i czarne
+	# skośne pasy co 1,2 m - pasy w jednej siatce (SurfaceTool): 2 wywołania
+	# rysowania na wiadukt, nie ~20.
+	var plate := _sign_box(root, Vector3(w, 1.1, 0.02), Vector3(0.0, clear + 0.6, 0.02), mats["yellow"])
+	plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.42, 1.0, 0.01)
+	var n := int((w - 1.1) / 1.2) + 1        # skos nie wystaje za listwę
 	for i in n:
-		var x := -w * 0.5 + 0.3 + 0.6 * float(i)
-		var bar := _sign_box(root, Vector3(0.42, 1.0, 0.02), Vector3(x, clear + 0.6, 0.02),
-				mats["yellow"] if i % 2 == 0 else mats["black"])
-		bar.rotation = Vector3(0, 0, 0.6)
-		bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var x := -w * 0.5 + 0.6 + 1.2 * float(i)
+		st.append_from(bm, 0, Transform3D(Basis(Vector3.BACK, 0.6), Vector3(x, clear + 0.6, 0.035)))
+	st.set_material(mats["black"])
+	var stripes := MeshInstance3D.new()
+	stripes.mesh = st.commit()
+	stripes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(stripes)
 	# Tablica z prześwitem nad prawym pasem (jak B-16, tylko liczba).
 	var px := w * 0.25
 	_sign_box(root, Vector3(1.3, 0.5, 0.02), Vector3(px, clear + 0.6, 0.05), mats["white"])

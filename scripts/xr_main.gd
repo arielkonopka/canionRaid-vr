@@ -1011,11 +1011,11 @@ func _bot_cargo(bot: StuntCar, d: float) -> void:
 	bot.set_cargo(float(CARGO_H[(hh >> 16) & 3]) if tall else 0.0)
 
 
-## Furiat rozbity o niski wiadukt (pułapka 7) w zasięgu wzroku gracza (z fizyką,
-## do 250 m - pościg bywa za graczem, w lusterku): punkty jak za rozbicie.
+## Furiat rozbity o niski wiadukt (pułapka 7) w zasięgu wzroku gracza (z fizyką
+## albo wbity na szynie - low_crash, do 250 m - pościg bywa za graczem, w lusterku): punkty jak za rozbicie.
 func _trap_wreck(b: StuntCar, drv: BotDriver) -> bool:
 	var tp = track.get("traps") if track else null
-	if b.cargo_h <= 0.0 or tp == null or drv.on_rail or absf(drv.dist - _last_safe_dist) > 250.0:
+	if b.cargo_h <= 0.0 or tp == null or (drv.on_rail and not drv.low_crash) or absf(drv.dist - _last_safe_dist) > 250.0:
 		return false
 	for tr in (tp as TrapPlan).traps(drv.dist - 100.0, drv.dist + 100.0):
 		if int(tr["trap"]) == 7 and absf(drv.dist - float(tr["d"])) < 80.0 and float(tr["clear"]) < b.cargo_h:
@@ -1073,6 +1073,7 @@ func _take_bot() -> StuntCar:
 	b.freeze = false
 	b.repair()
 	b.fuel = 1.0
+	b.handbrake = 0.0                   # po postoju przed niskim wiaduktem
 	b.TIRE_SUBSTEPS = 2
 	# Auto po ekstremiście (przegląd chmury 2026-11-13): zwykła moc botów
 	# i zgaszone długie, także gdy zniknął w trakcie mrugania.
@@ -1607,6 +1608,13 @@ func _update_bots(delta: float) -> void:
 				and _can_vanish(b.global_position):
 			gone = true
 		var dead: bool = b.is_wrecked or drv.flipped_time > 3.0 or b.global_position.y < -50.0
+		if drv.low_crash:
+			# Wysoki na szynie wbity w niski wiadukt (BotDriver._update_rail):
+			# poza wzrokiem znika, w zasięgu wzroku wybucha.
+			if _can_vanish(b.global_position):
+				gone = true
+			else:
+				dead = true
 		if gone or dead:
 			if drv.rage > 0.05:
 				# Spadek w otchłań (błąd toru, nie zasługa gracza) - "lost",

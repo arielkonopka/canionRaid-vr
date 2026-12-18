@@ -61,6 +61,11 @@ var bar_clear := 0.0
 var calm: StuntCar
 var calm_top := NAN
 var calm_state := ""
+var calm_p0 := Vector3.ZERO           # pozycja na początku okna postoju
+var calm_move := -1.0                 # największe przesunięcie w oknie [m]
+var calm_vmax := 0.0
+var calm_n := 0
+var ram_beam := ""                    # uderzenie skrzynią w pomost (ścieżka, y w aucie)
 var ram: StuntCar
 var ram_free := false
 var ram_t := 0.0
@@ -288,6 +293,15 @@ func _low_step(p: float, d0: float) -> void:
 			calm.set_cargo(4.7)
 		else:
 			calm_state = "nie powstał"
+	# Okno postoju 5 s (gracz 20 m/s od d0-160 do d0-60, bot z fizyką):
+	# stoi w miejscu - bez kołysania hamulec/wsteczny automatu.
+	if calm != null and calm_state == "" and p > d0 - 160.0 and is_instance_valid(calm) and calm in main._bots:
+		if calm_n == 0:
+			calm_p0 = calm.global_position
+			calm_move = 0.0
+		calm_n += 1
+		calm_move = maxf(calm_move, calm.global_position.distance_to(calm_p0))
+		calm_vmax = maxf(calm_vmax, calm.linear_velocity.length())
 	if calm != null and calm_state == "" and p > d0 - 60.0:
 		if not is_instance_valid(calm) or not (calm in main._bots):
 			calm_state = "zniknął"
@@ -295,9 +309,14 @@ func _low_step(p: float, d0: float) -> void:
 			var drv: BotDriver = main._drv(calm)
 			var cx: Transform3D = main.track.transform_at_distance(drv.dist)
 			var off: float = (calm.global_position - cx.origin).dot(cx.basis.x)
-			calm_state = "d %.0f m przed czołem, %.1f km/h, %.1f m od osi (pobocze %.1f), rozbity %s" % [
-					d0 - drv.dist, calm.linear_velocity.length() * 3.6, off, drv._x_shoulder_off(), str(calm.is_wrecked)]
-			var ok: bool = d0 - drv.dist > 25.0 and d0 - drv.dist < 70.0 and calm.linear_velocity.length() < 1.0 \
+			var stop_d: float = drv._low_stop_d()
+			var win := float(calm_n) / Engine.physics_ticks_per_second
+			calm_state = "d %.0f m przed czołem (miejsce %d: %.0f m), w oknie %.1f s: v maks. %.2f m/s, przesunięcie %.2f m, bieg %d, szyna %s, %.1f m od osi (pobocze %.1f), rozbity %s" % [
+					d0 - drv.dist, drv._low_slot, d0 - stop_d, win, calm_vmax, calm_move, calm.gear, str(drv.on_rail),
+					off, drv._x_shoulder_off(), str(calm.is_wrecked)]
+			# Na swoim miejscu albo w kolejce za innym wysokim (do 25 m dalej).
+			var ok: bool = drv.dist < stop_d + 3.0 and drv.dist > stop_d - 25.0 and d0 - drv.dist > 25.0 \
+					and win > 4.5 and calm_vmax < 0.3 and calm_move < 0.3 and calm.gear >= 0 and not drv.on_rail \
 					and absf(off - drv._x_shoulder_off()) < 1.0 and not calm.is_wrecked
 			calm_state = ("OK " if ok else "ZLE ") + calm_state
 			# Wierzch skrzyni nad jezdnią (stoi, z fizyką).
@@ -337,11 +356,16 @@ func _low_step(p: float, d0: float) -> void:
 				ram_v0 = ram.linear_velocity.length()
 		else:
 			ram_t += 1.0 / Engine.physics_ticks_per_second
+			# Zatrzymał go pomost: kontakt z wiaduktem skrzynią (wysoko nad
+			# kabiną), nie słupem ani jezdnią.
+			var lh: Dictionary = ram.last_hit
+			if ram_beam == "" and str(lh.get("what", "")).contains("Overpass") and (lh.get("at", Vector3.ZERO) as Vector3).y > 2.0:
+				ram_beam = "%s, y %.1f m" % [str(lh["what"]).get_file(), (lh["at"] as Vector3).y]
 			if ram_t > 2.0:
 				var v := Vector2(ram.linear_velocity.x, ram.linear_velocity.z).length()
-				var ok := v < 0.5 * ram_v0 and rd < d0 + 14.0
-				ram_state = ("OK " if ok else "ZLE ") + "z %.0f do %.1f m/s, d %.1f m za czołem, uderzenie %s, konstrukcja %.0f%%" % [
-						ram_v0, v, rd - d0, str(ram.last_hit.get("what", "-")), float(ram.damage["structure"]) * 100.0]
+				var ok := v < 0.5 * ram_v0 and rd < d0 + 14.0 and ram_beam != ""
+				ram_state = ("OK " if ok else "ZLE ") + "z %.0f do %.1f m/s, d %.1f m za czołem, uderzenie skrzynią w pomost: %s (ostatnie %s), konstrukcja %.0f%%" % [
+						ram_v0, v, rd - d0, ram_beam if ram_beam != "" else "brak", str(lh.get("what", "-")), float(ram.damage["structure"]) * 100.0]
 
 
 func _measure_clear(d: float) -> void:
@@ -465,7 +489,7 @@ func _end() -> bool:
 			_check(absf(bar_clear - cl) < 0.01, "belka z wysokością %.1f m na pomoście" % bar_clear)
 			_check(not is_nan(calm_top) and absf(calm_top - 4.7) < 0.15,
 					"wierzch skrzyni wysokiego bota %.2f m nad jezdnią (zabudowa 4,7 m)" % calm_top)
-			_check(calm_state.begins_with("OK"), "spokojny wysoki bot stoi na poboczu przed belką (%s)" % calm_state)
-			_check(ram_state.begins_with("OK"), "wysoki bez kierowcy zatrzymany na belce (%s)" % ram_state)
+			_check(calm_state.begins_with("OK"), "spokojny wysoki bot stoi 5 s na poboczu przed belką (%s)" % calm_state)
+			_check(ram_state.begins_with("OK"), "wysoki bez kierowcy zatrzymany przez pomost (%s)" % ram_state)
 	print("trap_drive_test: ", "OK (0 błędów)" if fails == 0 else "BŁĄD (%d błędów)" % fails)
 	return true
