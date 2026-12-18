@@ -223,6 +223,9 @@ func _drive_step(delta: float) -> void:
 	_win_hint = bi
 	var best: Dictionary = _window[bi]
 	dist = float(best["dist"])
+	# Boczny wiatr (pułapka 11): ta sama jawna siła co u gracza.
+	if main and main._endless:
+		main.car_wind(car, dist, best["right"])
 
 	_check_overtake(best, best["right"])
 	_score_step(delta, best)

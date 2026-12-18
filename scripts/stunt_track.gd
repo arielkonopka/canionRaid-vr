@@ -170,6 +170,7 @@ func _slice() -> bool:
 func build() -> void:
 	_built = false
 	_clear_children()
+	_socks.clear()
 	_sample_path()
 	if _samples.size() < 2:
 		push_warning("StuntTrack: za mało próbek, sprawdź definicję toru.")
@@ -2554,7 +2555,7 @@ func _build_section_items() -> void:
 			"U-3":
 				_chevron_board(up_xf, x)
 			"windsock":
-				_windsock(up_xf)
+				_windsock(up_xf, d)
 			"hazard_lights":
 				pass                       # miga tył korka (boty, SegmentEvents._update_jams)
 			"patch_milled", "patch_oil", "patch_ruts", "patch_gravel":
@@ -2680,8 +2681,11 @@ func _chevron_board(xf: Transform3D, x: float) -> void:
 
 
 ## Rękaw wiatrowy (pułapka 11, zapowiedź naturalna): maszt 5 m, pomarańczowo-
-## biały stożek. Wychylenie wg porywu - etap 4 po decyzji o wietrze.
-func _windsock(xf: Transform3D) -> void:
+## biały stożek na przegubie; windsocks_step wychyla go wg porywu.
+var _socks: Array = []                 # [przegub, d porywu, pułapka 11]
+
+
+func _windsock(xf: Transform3D, d: float) -> void:
 	var root := Node3D.new()
 	root.name = "Windsock"
 	root.transform = xf
@@ -2694,11 +2698,33 @@ func _windsock(xf: Transform3D) -> void:
 	c.radial_segments = 8
 	c.rings = 1
 	c.material = _flat_mat("windsock", Color(1.0, 0.45, 0.1), 0.7)
+	var pivot := Node3D.new()
+	pivot.name = "SockPivot"
+	pivot.position = Vector3(0, 4.8, 0)
+	root.add_child(pivot)
 	var mi := MeshInstance3D.new()
 	mi.name = "Sock"
 	mi.mesh = c
-	mi.transform = Transform3D(Basis(Vector3.FORWARD, PI * 0.5), Vector3(0.75, 4.8, 0))
-	root.add_child(mi)
+	mi.transform = Transform3D(Basis(Vector3.FORWARD, PI * 0.5), Vector3(0.75, 0, 0))
+	pivot.add_child(mi)
+	var tr: Dictionary = hwy_traps.gust_zone(d) if hwy_traps else {}
+	if tr.is_empty():
+		return
+	# Rękaw na brzegu strefy pokazuje poryw z jej wnętrza (gust_in łagodzi
+	# 100 m przy brzegach - pierwszy rękaw wisiałby zawsze).
+	var mid := (float(tr["d"]) + float(tr["end"])) * 0.5
+	var gd := clampf(d, minf(float(tr["d"]) + 100.0, mid), maxf(float(tr["end"]) - 100.0, mid))
+	_socks.append([pivot, gd, tr])
+	windsocks_step(0.0)
+
+
+## Wychylenie rękawów: z wiatrem w stronę porywu (+ w prawo drogi), przy
+## ~8 m/s poziomo, przy ciszy zwisa. Tylko blisko gracza (xr_main).
+func windsocks_step(t: float) -> void:
+	for s in _socks:
+		var g := TrapPlan.gust_in(s[2], s[1], t)
+		var droop := 1.3 * (1.0 - clampf(absf(g) / 8.0, 0.0, 1.0))
+		(s[0] as Node3D).basis = Basis(Vector3.UP, 0.0 if g >= 0.0 else PI) * Basis(Vector3.BACK, -droop)
 
 
 func _mm(n: String, mesh: Mesh, xfs: Array[Transform3D]) -> MultiMeshInstance3D:

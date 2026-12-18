@@ -639,6 +639,9 @@ func _physics_process(delta: float) -> void:
 	if _player_dummy:
 		_player_dummy.update(car.throttle, car.brake, delta, car.clutch_pedal())
 	_watch_incident(delta)
+	car_wind(car, _last_safe_dist, _wind_right)
+	if not car.wind_zone.is_empty():
+		track.windsocks_step(_last_safe_dist, race_time)
 	update_race(delta)
 	_record_replay()
 	_knock_cones()
@@ -656,6 +659,26 @@ func _physics_process(delta: float) -> void:
 		Perf.add("naprzeciw", t0)
 	else:
 		Perf.add("boty_mgr", t0)
+
+
+## Boczny wiatr (pułapka 11, jawna siła - decyzja użytkownika 2026-11-17):
+## c.wind [m/s, świat] z TrapPlan.gust_in w miejscu d auta (right - prawa
+## strona drogi). Strefę szuka co WIND_REFRESH m (traps() alokuje), krok to
+## sam rachunek. Auta na szynie / kinematyczne są zamrożone - bez siły.
+const WIND_REFRESH := 100.0
+var _wind_right := Vector3.RIGHT
+
+
+func car_wind(c: StuntCar, d: float, right: Vector3) -> void:
+	if not _endless or track.traps == null:
+		return
+	if absf(d - c.wind_zone_d) > WIND_REFRESH:
+		c.wind_zone_d = d
+		c.wind_zone = track.traps.gust_zone(d)
+	if c.wind_zone.is_empty():
+		c.wind = Vector3.ZERO
+		return
+	c.wind = Vector3(right.x, 0.0, right.z).normalized() * TrapPlan.gust_in(c.wind_zone, d, race_time)
 
 
 ## Most nad rzeką (etap 3a): ziemia pod mostem ma dziurę na rzekę - wariant
@@ -2577,6 +2600,7 @@ func _watch_track(delta: float) -> void:
 	if info.is_empty() or not info.has("sample"):
 		return
 	var s: Dictionary = info["sample"]
+	_wind_right = s["right"]
 	current_limit = s.get("limit", 100.0)
 	_lateral = info.get("offset", 0.0)
 	_rain_target = float(s.get("rain", 0))

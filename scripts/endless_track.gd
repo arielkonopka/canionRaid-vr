@@ -241,6 +241,15 @@ func _chunk_for(dist: float) -> StuntTrack:
 	return _chunks[_chunk_index(dist)]
 
 
+## Rękawy wiatrowe (pułapka 11) wokół dystansu d wychylone wg porywu w t.
+func windsocks_step(d: float, t: float) -> void:
+	if _chunks.is_empty():
+		return
+	var i := _chunk_index(d)
+	for j in range(maxi(i - 1, 0), mini(i + 2, _chunks.size())):
+		_chunks[j].windsocks_step(t)
+
+
 ## Przejechanie pachołków / słupków przekroju (StuntTrack.knock_items).
 func knock_items(d: float, x: float, half_w: float, speed: float, side: float) -> int:
 	if _chunks.is_empty():

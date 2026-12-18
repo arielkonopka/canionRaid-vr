@@ -178,6 +178,17 @@ const SPOILERS := {
 	"large": {"cla": 1.1, "cda": 0.08},
 }
 const AIR_RHO := 1.225
+## Boczny wiatr (pułapka 11, jawna siła - decyzja użytkownika 2026-11-17):
+## F = ½·ρ·Cd_bok·A_bok·w², w = składowa wiatru w poprzek auta, w środku
+## bocznej powierzchni (nad środkiem masy - mały moment przechylający).
+## wind [m/s, świat] ustawia co krok xr_main.car_wind (gracz i boty z fizyką).
+const SIDE_CD := 0.9
+var wind := Vector3.ZERO
+var wind_force := Vector3.ZERO         # ostatnio przyłożona siła [N] (test)
+var wind_zone := {}                    # pułapka 11 w pobliżu (xr_main.car_wind)
+var wind_zone_d := -INF                # dystans ostatniego szukania strefy
+var _side_area := 4.2                  # [m²] z pudeł kolizji i kół
+var _side_centre := Vector3.ZERO       # środek boku w układzie auta
 @export var spoiler: String = "none"
 var _spoiler_nodes := {}
 var _extra_mass := 0.0
@@ -518,6 +529,7 @@ func _ready() -> void:
 
 	engine_rpm = idle_rpm
 	_build_body()
+	_update_side_area()
 
 	# Bot (puste, zdalnie sterowane auto): bez zegarów i bez dźwięku -
 	# każdy bot to pełna fizyka auta, oszczędzamy, gdzie się da.
@@ -859,6 +871,24 @@ func set_spoiler(kind: String) -> void:
 		(_spoiler_nodes[k] as Node3D).visible = k == kind and style == "sedan"
 
 
+## Bok auta dla wiatru: boki pudeł kolizji (nadwozie, kabina) i dwóch kół;
+## środek ze środka pudeł (nieco nad środkiem masy).
+func _update_side_area() -> void:
+	var a := 0.0
+	var c := Vector3.ZERO
+	for n in ["BodyShape", "CabinShape"]:
+		var cs := get_node_or_null(n) as CollisionShape3D
+		if cs == null or cs.disabled or not (cs.shape is BoxShape3D):
+			continue
+		var sz := (cs.shape as BoxShape3D).size
+		a += sz.y * sz.z
+		c += cs.position * sz.y * sz.z
+	if a > 0.0:
+		c /= a
+	_side_centre = Vector3(0.0, c.y, c.z)
+	_side_area = a + 2.0 * PI * wheel_radius * wheel_radius
+
+
 # --------------------------------------------------------------------------
 # Krok fizyki
 # --------------------------------------------------------------------------
@@ -1109,6 +1139,14 @@ func _physics_step(delta: float) -> void:
 			var vf := linear_velocity.dot(fwd)
 			var rear_axle := (wheels[2].mount + wheels[3].mount) * 0.5
 			apply_force(-up * 0.5 * AIR_RHO * sp["cla"] * vf * vf, xf.basis * rear_axle)
+
+	# --- 7. boczny wiatr ---
+	if wind != Vector3.ZERO:
+		var wl := wind.dot(right)
+		wind_force = right * (0.5 * AIR_RHO * SIDE_CD * _side_area * wl * absf(wl))
+		apply_force(wind_force, xf.basis * _side_centre)
+	else:
+		wind_force = Vector3.ZERO
 
 	_update_engine_rpm(delta)
 	abs_active = _abs_hit
@@ -3205,6 +3243,7 @@ func set_body_model(kind: String) -> void:
 	bs.position = bb[1]
 	(cs.shape as BoxShape3D).size = cb[0]
 	cs.position = cb[1]
+	_update_side_area()
 	# Fotel i to, co stoi przed nim (zegary, napis na desce).
 	seat.position = g["seat"] if concept else _sedan["seat"]
 	cockpit_offset = seat.position - _sedan["seat"]
@@ -3437,6 +3476,7 @@ func apply_style(name_s: String) -> void:
 	cs.position = cb[1]
 	# Kabriolet bez dachu - bez bryły kabiny (dachowanie kończy się gorzej).
 	cs.disabled = not sedan and name_s == "kabriolet"
+	_update_side_area()
 	if not is_bot:
 		seat.position = _sedan["seat"] if sedan else st["seat"]
 		cockpit_offset = seat.position - _sedan["seat"]

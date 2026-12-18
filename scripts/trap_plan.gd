@@ -53,6 +53,8 @@ const PATCH_GRIP := [0.85, 0.75, 0.6, 0.5]
 const PATCH_KIND := ["milled", "oil", "ruts", "gravel"]
 const WORKS_TAPER := [1.0, 0.8, 0.6, 0.45]
 const WINDSOCK_STEP := 300.0
+## Zapas gust_zone [m] (traps() widzi pułapki do 400 m przed d).
+const GUST_REACH := 350.0
 ## Znak zapowiedzi pułapki ("" = bez znaku; 0 i 14: A-1 w prawo / A-2 w lewo).
 const SIGN := {1: "A-12", 6: "A-30", 7: "B-16", 9: "", 10: "A-12c", 11: "A-19", 12: "A-15", 13: ""}
 
@@ -320,9 +322,31 @@ func bridge_w(d: float) -> float:
 func gust(d: float, t: float) -> float:
 	for tr in traps(d, d + 0.001):
 		if int(tr["trap"]) == 11 and d >= float(tr["d"]) and d < float(tr["end"]):
-			var ph := float(SegmentCode._mix(0x51ED270B, int(tr["k"]))) / 4294967296.0 * TAU
-			var s := 0.5 + 0.35 * sin(TAU * t / 7.0 + ph) + 0.15 * sin(TAU * t / 2.3 + 2.0 * ph)
-			var edge := minf(1.0, minf((d - float(tr["d"])) / 100.0, (float(tr["end"]) - d) / 100.0))
-			var side := 1.0 if int(tr["k"]) % 2 == 0 else -1.0
-			return side * float(tr["gust"]) * maxf(s, 0.0) * edge
+			return gust_in(tr, d, t)
 	return 0.0
+
+
+## Jak gust(), ale dla znanej pułapki 11 (bez szukania - bez alokacji; do
+## kroku fizyki). Poza [d, end) pułapki 0.
+static func gust_in(tr: Dictionary, d: float, t: float) -> float:
+	if d < float(tr["d"]) or d >= float(tr["end"]):
+		return 0.0
+	var ph := float(SegmentCode._mix(0x51ED270B, int(tr["k"]))) / 4294967296.0 * TAU
+	var s := 0.5 + 0.35 * sin(TAU * t / 7.0 + ph) + 0.15 * sin(TAU * t / 2.3 + 2.0 * ph)
+	var edge := minf(1.0, minf((d - float(tr["d"])) / 100.0, (float(tr["end"]) - d) / 100.0))
+	var side := 1.0 if int(tr["k"]) % 2 == 0 else -1.0
+	return side * float(tr["gust"]) * maxf(s, 0.0) * edge
+
+
+## Pułapka 11, w której strefie (z zapasem GUST_REACH przed i za) leży d,
+## albo {} - auto trzyma ją i liczy gust_in co krok.
+func gust_zone(d: float) -> Dictionary:
+	var near := {}
+	for tr in traps(d, d + 0.001):
+		if int(tr["trap"]) != 11:
+			continue
+		if d >= float(tr["d"]) and d < float(tr["end"]):
+			return tr
+		if d >= float(tr["d"]) - GUST_REACH and d < float(tr["end"]) + GUST_REACH:
+			near = tr
+	return near

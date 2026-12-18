@@ -8,10 +8,11 @@ extends SceneTree
 ## roboty (13), drzewa (9), korek (6, za szczytem; autopilot przenika przez
 ## auta - sprawdza obecność, miejsce i światła korka, nie hamowanie),
 ## wiadukt_niski (7, trasa 109: 39,8 km, poziom 2),
-## most_waski (10, trasa 258, 41 km, poziom 1).
+## most_waski (10, trasa 258, 41 km, poziom 1),
+## wiatr (11, trasa 159: estakada 54,2 km, poziom 2).
 
 const KINDS := {"luk": [18, 0], "plama": [74, 12], "zw_tunel": [35, 1], "roboty": [78, 13], "drzewa": [123, 9],
-		"korek": [288, 6], "wiadukt_niski": [109, 7], "most_waski": [258, 10]}
+		"korek": [288, 6], "wiadukt_niski": [109, 7], "most_waski": [258, 10], "wiatr": [159, 11]}
 
 var main
 var kind := "luk"
@@ -84,6 +85,22 @@ var ww_n := 0
 var ww_dev := 0.0
 var ww_room := INF
 var onc_room := INF
+# wiatr: przyspieszenie w poprzek (zmierzone z prędkości między krokami)
+# wobec siły wiatru / masy; prędkość ustawiona w poprzednim kroku.
+var v_set := Vector3.ZERO
+var right_set := Vector3.ZERO
+var a_meas := 0.0
+var a_exp := 0.0
+var wind_n := 0
+var a_calm := 0.0
+var a_calm_n := 0
+var wind_sign_bad := 0
+var gust_err := 0.0
+var f_max := 0.0
+var calm_n := 0
+var calm_bad := 0
+var sock_n := 0
+var sock_ok := 0
 
 
 func _initialize() -> void:
@@ -146,8 +163,18 @@ func _physics_process(_delta: float) -> bool:
 		lane_x = main.hwy_lane_at(0, p + 2.0)
 	var cxf: Transform3D = main.track.transform_at_distance(p + 2.0)
 	var off: float = (main.car.global_position - cxf.origin).dot(cxf.basis.x) - lane_x
+	var in_wind := kind == "wiatr" and p > d0 - 300.0 and p < d1 + 100.0
+	if in_wind:
+		_wind_probe(p, d0, d1)
+		# Z ograniczeniem estakady; bez poprawki toru w poprzek (dryf
+		# z jednego kroku to setne części mm), żeby opony nie maskowały wiatru.
+		v = float(main.track.sample_at(p).get("limit", 72.0)) / 3.6
+		off = 0.0
 	main.car.global_basis = cxf.basis
 	main.car.linear_velocity = -cxf.basis.z * v - cxf.basis.x * off * 2.0 + cxf.basis.y * minf(main.car.linear_velocity.dot(cxf.basis.y), 0.0)
+	if in_wind:
+		v_set = main.car.linear_velocity
+		right_set = cxf.basis.x
 	main.car.angular_velocity = Vector3.ZERO
 	for b in main._bots:
 		main.car.add_collision_exception_with(b)
@@ -323,6 +350,9 @@ func _physics_process(_delta: float) -> bool:
 					bot_close += 1
 		if p > d1 + 300.0 and pending == "":
 			return _end()
+	if kind == "wiatr" and p > d1 + 100.0 and pending == "":
+		_scan_items(d0)
+		return _end()
 	# Zrzuty.
 	if out_dir != "":
 		if cam == null:
@@ -459,6 +489,49 @@ func _measure_clear(d: float) -> void:
 		return
 	ray_what = String((h2["collider"] as Node).name)
 	ray_clear = (h2["position"] as Vector3).y - ry
+## Wiatr: siła z poprzedniego kroku wobec zmiany prędkości w poprzek;
+## cisza poza strefą; rękawy wychylone w stronę porywu.
+func _wind_probe(p: float, d0: float, d1: float) -> void:
+	var c: StuntCar = main.car
+	var dt := 1.0 / float(Engine.physics_ticks_per_second)
+	# wind_force to siła z poprzedniego kroku - tego, który zaczął się od v_set.
+	# Oś w poprzek auta (zawieszenie pcha wzdłuż osi "w górę"); bez składowej
+	# grawitacji na przechyłce.
+	if right_set != Vector3.ZERO:
+		var a := (c.linear_velocity - v_set).dot(right_set) / dt + 9.81 * right_set.y
+		if absf(c.wind_force.dot(right_set)) > 50.0:
+			a_meas += a
+			a_exp += c.wind_force.dot(right_set) / c.mass
+			wind_n += 1
+		elif c.wind_force == Vector3.ZERO and p < d0:
+			a_calm += a
+			a_calm_n += 1
+	var g: float = main.track.traps.gust(p, main.race_time)
+	if p < d0 - 20.0 or p > d1 + 20.0:
+		calm_n += 1
+		if c.wind_force != Vector3.ZERO:
+			calm_bad += 1
+	elif p > d0 + 20.0 and p < d1 - 20.0:
+		gust_err = maxf(gust_err, absf(absf(c.wind.length()) - absf(g)))
+		var fl := c.wind_force.dot(c.global_basis.x)
+		f_max = maxf(f_max, absf(fl))
+		if absf(g) > 1.0 and signf(fl) != signf(g):
+			wind_sign_bad += 1
+	if p > d0 + 50.0 and p < d1 - 50.0 and sock_n == 0:
+		var cx: Transform3D = main.track.transform_at_distance(p)
+		var seen := {}
+		for dd in [d0 - 100.0, d0 + 200.0, d1]:
+			var ch = main.track._chunk_for(dd)
+			if seen.has(ch):
+				continue
+			seen[ch] = true
+			for sk in ch._socks:
+				var gs := TrapPlan.gust_in(sk[2], float(sk[1]), main.race_time)
+				if absf(gs) < 2.0:
+					continue
+				sock_n += 1
+				if signf((sk[0] as Node3D).global_basis.x.dot(cx.basis.x)) == signf(gs):
+					sock_ok += 1
 
 
 ## Znaki w kawałkach wokół pułapki (RoadSign_*, U3).
@@ -577,5 +650,20 @@ func _end() -> bool:
 					"wierzch skrzyni wysokiego bota %.2f m nad jezdnią (zabudowa 4,7 m)" % calm_top)
 			_check(calm_state.begins_with("OK"), "spokojny wysoki bot stoi 5 s na poboczu przed belką (%s)" % calm_state)
 			_check(ram_state.begins_with("OK"), "wysoki bez kierowcy zatrzymany przez pomost (%s)" % ram_state)
+		if kind == "wiatr":
+			_check(signs.has("A-19") and absf(float(signs["A-19"]) - (d0 - sd3)) < 5.0,
+					"znak A-19 %.0f m przed estakadą (%s)" % [sd3, str(signs)])
+			var m := float(main.car.mass)
+			var fw := 0.5 * StuntCar.AIR_RHO * StuntCar.SIDE_CD * float(main.car._side_area) * pow(float(tr["gust"]), 2.0)
+			print("  wiatr: A_bok %.2f m², maks. %.0f N przy %.0f m/s (%.3f g); zmierzone %.3f m/s², z siły %.3f m/s² (%d kroków), bez wiatru %.3f m/s² (%d)" % [
+					main.car._side_area, f_max, tr["gust"], fw / m / 9.81, a_meas / maxf(wind_n, 1), a_exp / maxf(wind_n, 1), wind_n,
+					a_calm / maxf(a_calm_n, 1), a_calm_n])
+			_check(wind_n > 100 and absf(a_meas - a_exp) < 0.25 * absf(a_exp) + 0.02 * wind_n,
+					"przyspieszenie w poprzek = F/m (±25 % + 0,02 m/s²)")
+			_check(f_max > 0.5 * fw and f_max < 1.05 * fw, "siła wiatru do ½ρ·Cd·A·v² (%.0f z %.0f N)" % [f_max, fw])
+			_check(wind_sign_bad == 0, "siła w stronę porywu (%d niezgodnych)" % wind_sign_bad)
+			_check(gust_err < 1.5, "wiatr auta = TrapPlan.gust (odchyłka %.2f m/s)" % gust_err)
+			_check(calm_n > 100 and calm_bad == 0, "bez wiatru poza strefą (%d z %d)" % [calm_bad, calm_n])
+			_check(sock_n > 0 and sock_ok == sock_n, "rękawy wychylone z wiatrem (%d z %d)" % [sock_ok, sock_n])
 	print("trap_drive_test: ", "OK (0 błędów)" if fails == 0 else "BŁĄD (%d błędów)" % fails)
 	return true
