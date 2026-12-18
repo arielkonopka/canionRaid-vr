@@ -5,9 +5,11 @@ extends SceneTree
 ##   godot --headless --xr-mode off -s res://tests/trap_drive_test.gd -- luk </dev/null
 ##   (z oknem i katalogiem: zrzuty)  ... -- luk /katalog
 ## Rodzaje: luk (0, trasa 18), plama (12, trasa 74), zw_tunel (1),
-## roboty (13), drzewa (9).
+## roboty (13), drzewa (9), korek (6, za szczytem; autopilot przenika przez
+## auta - sprawdza obecność, miejsce i światła korka, nie hamowanie).
 
-const KINDS := {"luk": [18, 0], "plama": [74, 12], "zw_tunel": [35, 1], "roboty": [78, 13], "drzewa": [123, 9]}
+const KINDS := {"luk": [18, 0], "plama": [74, 12], "zw_tunel": [35, 1], "roboty": [78, 13], "drzewa": [123, 9],
+		"korek": [288, 6]}
 
 var main
 var kind := "luk"
@@ -41,6 +43,14 @@ var tree_n := 0
 var trunks := false
 var rail_hits := 0
 var rail_probes := 0
+# korek
+var jam_seen := -1
+var jam_lanes := {}
+var jam_frozen := 0
+var jam_in := 0
+var hazard_seen := false
+var jam_woke := false
+var jam_released := 0
 
 
 func _initialize() -> void:
@@ -83,6 +93,8 @@ func _physics_process(_delta: float) -> bool:
 		print("  pułapka %d poziom %d na %.0f m" % [tr["trap"], tr["level"], tr["d"]])
 		var d0 := float(tr["d"])
 		shots = [["znak", d0 - 200.0, "road"], ["przed", d0 - 60.0, "road"], ["na", d0 + 40.0, "road"]]
+		if kind == "korek":
+			shots = [["szczyt", d0 - 60.0, "road"], ["za", d0 + 10.0, "road"], ["tyl", float(tr["queue_end"]) - 60.0, "road"]]
 	if f < 8:
 		return false
 	if f > Engine.physics_ticks_per_second * 60 * 20:
@@ -173,6 +185,41 @@ func _physics_process(_delta: float) -> bool:
 				rail_hits += 1
 		if p > d1 + 50.0 and pending == "":
 			return _end()
+	if kind == "korek":
+		var qe := float(tr["queue_end"])
+		var qs := float(tr["queue_start"])
+		var jb: Array = []
+		for b in main._bots:
+			if main._drv(b).event == "trap_jam":
+				jb.append(b)
+		# 300 m przed szczytem (zza szczytu jeszcze nic nie widać): korek stoi.
+		if jam_seen < 0 and p > d0 - 300.0:
+			jam_seen = 0
+			for b in jb:
+				var drv: BotDriver = main._drv(b)
+				if drv.dist >= qe - 1.0 and drv.dist <= qs:
+					jam_in += 1
+					jam_lanes[drv.lane] = true
+					if b.freeze and drv.hold:
+						jam_frozen += 1
+			jam_seen = jb.size()
+			print("  korek przy graczu %.0f m przed szczytem: %d aut, %d w [%.0f, %.0f], pasy %s" % [d0 - p, jb.size(), jam_in, qe, qs, str(jam_lanes.keys())])
+		if p > d0 - 300.0 and p < qe:
+			for b in jb:
+				if not b._hazard_stars.is_empty() and b._hazard_stars[0].visible:
+					hazard_seen = true
+		if p > qe and p < qe + 30.0 and not jb.is_empty():
+			jam_woke = true
+			for b in jb:
+				if main._drv(b).hold:
+					jam_woke = false
+		if p > qs + 150.0 and pending == "":
+			for b in jb:
+				if main._drv(b).speed_k >= 1.0:
+					jam_released += 1
+			_scan_items(d0)
+			_scan_items(qe - TrapPlan.sign_dist(int(tr["level"])))
+			return _end()
 	# Zrzuty.
 	if out_dir != "":
 		if cam == null:
@@ -248,5 +295,15 @@ func _end() -> bool:
 		if kind == "drzewa":
 			_check(tree_n > 0 and trunks, "aleja drzew z pniami z kolizją (%d drzew w kawałku)" % tree_n)
 			_check(rail_probes > 0 and rail_hits == 0, "bez barierki po prawej w alei (%d z %d)" % [rail_hits, rail_probes])
+		if kind == "korek":
+			var qe := float(tr["queue_end"])
+			_check(jam_seen >= 6 and jam_in >= 6, "korek stoi w [queue_end, queue_start] 300 m przed szczytem (%d aut, %d w miejscu)" % [jam_seen, jam_in])
+			_check(jam_lanes.size() >= 2, "korek na wszystkich pasach (%s)" % str(jam_lanes.keys()))
+			_check(jam_frozen == jam_in, "korek stoi zamrożony przed graczem (%d z %d)" % [jam_frozen, jam_in])
+			_check(hazard_seen == bool(tr["hazards"]), "światła awaryjne tyłu korka (%s, plan %s)" % [hazard_seen, tr["hazards"]])
+			_check(jam_woke, "korek ożywa przy graczu (fizyka, pełzanie)")
+			print("  rozładowane za zatorem: %d aut" % jam_released)
+			_check(signs.has("A-30") and absf(float(signs["A-30"]) - (qe - sd3)) < 5.0,
+					"znak A-30 %.0f m przed końcem korka (%s)" % [sd3, str(signs)])
 	print("trap_drive_test: ", "OK (0 błędów)" if fails == 0 else "BŁĄD (%d błędów)" % fails)
 	return true

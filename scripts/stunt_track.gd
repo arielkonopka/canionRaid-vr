@@ -2528,6 +2528,8 @@ func _build_section_items() -> void:
 				_chevron_board(up_xf, x)
 			"windsock":
 				_windsock(up_xf)
+			"hazard_lights":
+				pass                       # miga tył korka (boty, SegmentEvents._update_jams)
 			"patch_milled", "patch_oil", "patch_ruts", "patch_gravel":
 				pass                       # plama to nawierzchnia "patch<poziom>" (generator)
 			"tree":

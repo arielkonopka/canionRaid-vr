@@ -1045,6 +1045,7 @@ func _take_bot() -> StuntCar:
 	if b.engine_type != "petrol" or absf(b.engine_power_kw - 250.0) > 0.5:
 		b.apply_engine("petrol", 250)
 	b.set_high_beam(0.0)
+	b.set_hazard(false)                   # po korku za szczytem (pułapka 6)
 	return b
 
 
@@ -3868,6 +3869,9 @@ func _update_traffic(delta: float) -> void:
 			pos = xf.origin + xf.basis.x * hwy_lane_off(lane)
 		if TrafficZone.visible(head, hf, cf, pos):
 			continue                       # spróbuje przy następnym kroku
+		# Korek za szczytem (pułapka 6): nie w korku i nie tuż przed nim.
+		if not sp["oncoming"] and segments and segments.jam_blocks(d):
+			continue
 		# Fizyczny odstęp od innych aut (TrafficZone sprawdza tylko numer
 		# pasa; auto doganiające 250-300 m za graczem pojawiało się na
 		# innym albo tuż za nim przy 150 km/h - obroty i wraki,
