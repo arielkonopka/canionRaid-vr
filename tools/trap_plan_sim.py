@@ -12,7 +12,7 @@ import sys
 
 from segment_code_sim import SegmentCode, SEG_LEN, mix
 from structure_plan_sim import StructurePlan
-from section_plan_sim import SectionPlan, WIDTH
+from section_plan_sim import SectionPlan, WIDTH, taper_len
 
 # Drabina zapowiedzi wg trap_level: odległość znaku przed pułapką [m]
 # (None = bez znaku - zostaje tylko naturalna zapowiedź, np. rękaw wiatru,
@@ -36,6 +36,7 @@ CLEAR = [4.6, 4.4, 4.2, 4.0]               # 7: prześwit wiaduktu [m]
 TREE_OFF = [3.0, 2.0, 1.2, 0.8]            # 9: drzewo od krawędzi jezdni [m]
 TREE_STEP = 12.0
 BRIDGE_LANE = [3.75, 3.5, 3.25, 3.0]       # 10: szerokość pasa na moście, bez pobocza
+BRIDGE_V = 140.0                           # 10: skos zwężenia przed / za mostem (L = W * S)
 GUST = [6.0, 9.0, 12.0, 15.0]              # 11: najsilniejszy podmuch [m/s]
 PATCH_LEN = [30.0, 50.0, 80.0, 120.0]      # 12: plama
 PATCH_GRIP = [0.85, 0.75, 0.6, 0.5]        # 12: przyczepność względem suchej
@@ -100,7 +101,13 @@ class TrapPlan:
             z = self._structure_in(k, 2)
             if z is None:
                 return None
-            tr.update(d=z["start"], end=z["end"], lane_w=BRIDGE_LANE[lvl], shoulder=False)
+            tp = taper_len((WIDTH - 2.0 * BRIDGE_LANE[lvl]) * 0.5, BRIDGE_V)
+            # Skos i pomost poza strefami przekrojów - inaczej przepada.
+            a, b = z["start"] - tp - 50.0, z["end"] + tp + 50.0
+            for sz in self.sec.zones(a, b):
+                if sz["end"] > a and sz["start"] < b:
+                    return None
+            tr.update(d=z["start"], end=z["end"], lane_w=BRIDGE_LANE[lvl], shoulder=False, taper=tp)
         elif t == 11:
             z = self._structure_in(k, 6)
             if z is None:

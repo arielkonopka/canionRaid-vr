@@ -7,10 +7,11 @@ extends SceneTree
 ## Rodzaje: luk (0, trasa 18), plama (12, trasa 74), zw_tunel (1),
 ## roboty (13), drzewa (9), korek (6, za szczytem; autopilot przenika przez
 ## auta - sprawdza obecność, miejsce i światła korka, nie hamowanie),
-## wiadukt_niski (7, trasa 109: 39,8 km, poziom 2).
+## wiadukt_niski (7, trasa 109: 39,8 km, poziom 2),
+## most_waski (10, trasa 258, 41 km, poziom 1).
 
 const KINDS := {"luk": [18, 0], "plama": [74, 12], "zw_tunel": [35, 1], "roboty": [78, 13], "drzewa": [123, 9],
-		"korek": [288, 6], "wiadukt_niski": [109, 7]}
+		"korek": [288, 6], "wiadukt_niski": [109, 7], "most_waski": [258, 10]}
 
 var main
 var kind := "luk"
@@ -71,6 +72,14 @@ var ram_free := false
 var ram_t := 0.0
 var ram_v0 := 0.0
 var ram_state := ""
+# most_waski
+var deck_n := 0
+var deck_w_dev := 0.0
+var lane_dev := 0.0
+var rail_far := 0.0
+var rail_miss := 0
+var bot_n := 0
+var bot_close := 0
 
 
 func _initialize() -> void:
@@ -125,8 +134,14 @@ func _physics_process(_delta: float) -> bool:
 	var d1 := float(tr.get("end", d0 + 400.0))
 	main._grace_t = 1.0
 	var v := 90.0 if p < d0 - 2500.0 else 20.0
+	var lane_x: float = main.hwy_lane_off(0)
+	if kind == "most_waski" and p >= d0 - 2500.0:
+		# Wąski most: z ograniczeniem (pułapka bez obniżenia) prawym pasem
+		# zwężonej jezdni.
+		v = float(main.track.sample_at(p)["limit"]) / 3.6
+		lane_x = main.hwy_lane_at(0, p + 2.0)
 	var cxf: Transform3D = main.track.transform_at_distance(p + 2.0)
-	var off: float = (main.car.global_position - cxf.origin).dot(cxf.basis.x) - main.hwy_lane_off(0)
+	var off: float = (main.car.global_position - cxf.origin).dot(cxf.basis.x) - lane_x
 	main.car.global_basis = cxf.basis
 	main.car.linear_velocity = -cxf.basis.z * v - cxf.basis.x * off * 2.0 + cxf.basis.y * minf(main.car.linear_velocity.dot(cxf.basis.y), 0.0)
 	main.car.angular_velocity = Vector3.ZERO
@@ -250,6 +265,41 @@ func _physics_process(_delta: float) -> bool:
 		_low_step(p, d0)
 		if p > d0 + 100.0 and pending == "":
 			_scan_items(d0)
+			return _end()
+	if kind == "most_waski":
+		var lw := float(tr["lane_w"])
+		# Znaki zaraz za początkiem mostu (kawałek ze skosem zostaje w pamięci
+		# tylko jeden za bieżącym).
+		if signs.is_empty() and p > d0:
+			_scan_items(d0)
+		if p > d0 + 10.0 and p < d1 - 10.0:
+			deck_n += 1
+			var hw := float(main.track.sample_at(p + 10.0)["width"]) * 0.5
+			deck_w_dev = maxf(deck_w_dev, absf(hw * 2.0 - 2.0 * lw))
+			lane_dev = maxf(lane_dev, maxf(absf(main.hwy_lane_at(0, p) - lw * 0.5), absf(main.hwy_lane_at(1, p) + lw * 0.5)))
+			# Balustrada z kolizją tuż przy krawędzi pasa, z obu stron.
+			var rx: Transform3D = main.track.transform_at_distance(p + 10.0)
+			var rr := (rx.basis.x * Vector3(1, 0, 1)).normalized()
+			for sg in [-1.0, 1.0]:
+				var q := PhysicsRayQueryParameters3D.create(rx.origin + rr * sg * (hw - 0.5) + Vector3.UP * 0.7,
+						rx.origin + rr * sg * (hw + 1.0) + Vector3.UP * 0.7)
+				q.exclude = [main.car.get_rid()]
+				var h: Dictionary = main.car.get_world_3d().direct_space_state.intersect_ray(q)
+				if h.is_empty() or not String((h["collider"] as Node).name).contains("HighwayBarriers"):
+					rail_miss += 1
+				else:
+					rail_far = maxf(rail_far, absf(((h["position"] as Vector3) - rx.origin).dot(rr)) - hw)
+			# Boty z fizyką na pomoście: nie ocierają o balustradę.
+			for b in main._bots:
+				if not is_instance_valid(b):
+					continue
+				var bl: Dictionary = main.track.lateral_offset(b.global_position)
+				if not bl.has("sample") or float(bl["sample"]["dist"]) < d0 or float(bl["sample"]["dist"]) > d1:
+					continue
+				bot_n += 1
+				if absf(float(bl["offset"])) > float(bl["sample"]["width"]) * 0.5 - 1.0:
+					bot_close += 1
+		if p > d1 + 300.0 and pending == "":
 			return _end()
 	# Zrzuty.
 	if out_dir != "":
@@ -399,7 +449,8 @@ func _scan_items(d0: float) -> void:
 			var nm := String(n.name)
 			if n.has_meta("u3"):
 				u3s[n.get_instance_id()] = true
-			elif nm.begins_with("RoadSign"):
+			elif nm.begins_with("RoadSign") or n.has_meta("sign"):
+				# Drugi znak w kawałku dostaje nazwę "@Node3D@n" (powtórzona nazwa).
 				signs[String(n.get_meta("sign", ""))] = float(n.get_meta("d", 0.0))
 
 
@@ -465,6 +516,14 @@ func _end() -> bool:
 				_check(not is_nan(arrow_d) and arrow_d > d0, "tablica ze strzałką na skosie (%.0f m za początkiem)" % (arrow_d - d0))
 			if bool(tr["ghost_lines"]):
 				_check(ghost_ok, "stare białe linie na skosie")
+		if kind == "most_waski":
+			var lw2 := float(tr["lane_w"])
+			_check(deck_n > 0 and deck_w_dev < 0.05, "jezdnia na pomoście 2 x %.2f m bez pobocza (odchyłka %.3f m)" % [lw2, deck_w_dev])
+			_check(lane_dev < 0.05, "osie pasów botów na pomoście +-%.2f m (odchyłka %.3f m)" % [lw2 * 0.5, lane_dev])
+			_check(rail_miss == 0 and rail_far <= 0.3, "balustrada z kolizją przy krawędzi pasa (%.2f m dalej, %d braków)" % [rail_far, rail_miss])
+			_check(signs.has("A-12c") and absf(float(signs["A-12c"]) - (d0 - sd3)) < 5.0,
+					"znak A-12c %.0f m przed mostem (%s)" % [sd3, str(signs)])
+			_check(bot_n == 0 or bot_close * 20 <= bot_n, "boty na pomoście z dala od balustrady (%d z %d próbek bliżej niż 0,25 m)" % [bot_close, bot_n])
 		if kind == "drzewa":
 			_check(tree_n > 0 and trunks, "aleja drzew z pniami z kolizją (%d drzew w kawałku)" % tree_n)
 			_check(rail_probes > 0 and rail_hits == 0, "bez barierki po prawej w alei (%d z %d)" % [rail_hits, rail_probes])

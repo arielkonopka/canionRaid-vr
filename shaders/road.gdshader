@@ -65,19 +65,27 @@ void fragment() {
 		// Autostrada (HighwayGenerator: LANE_W 3,75, SHOULDER_L 0,75,
 		// SHOULDER_R 3,0). uu od lewej krawędzi (od pasa rozdziału).
 		float uu = (layout == 2 ? -u : u) + hw;
+		// Węższa jezdnia (wąski most, pułapka 10): najpierw znikają pobocza,
+		// potem zwężają się pasy (HighwayGenerator.lane_center); sh - ile
+		// poboczy zostało, lw - szerokość pasa, linie krawędzi na jezdni.
+		float narrow = step(w, 11.24);
+		float sh = mix(1.0, clamp((w - 7.5) / 3.75, 0.0, 1.0), narrow);
+		float lw = mix(3.75, min(3.75, w * 0.5), narrow);
+		float o_l = max(0.75 * sh, 0.15);
+		float o_r = w - max(3.0 * sh, 0.15);
 		float rut_h = 0.0;
 		for (int k = 0; k < 2; k++) {
-			float c = 0.75 + 3.75 * (float(k) + 0.5);
+			float c = 0.75 * sh + lw * (float(k) + 0.5);
 			rut_h += exp(-pow((abs(uu - c) - 0.75) / 0.35, 2.0));
 		}
 		col *= 1.0 - 0.10 * rut_h;
-		float edge_l = step(0.6, uu) * step(uu, 0.75);
-		float edge_r = step(w - 3.0, uu) * step(uu, w - 2.85);
-		// Linie między pasami: co 3,75 m od opaski, tyle ile pasów mieści
+		float edge_l = step(o_l - 0.15, uu) * step(uu, o_l);
+		float edge_r = step(o_r, uu) * step(uu, o_r + 0.15);
+		// Linie między pasami: co lw od opaski, tyle ile pasów mieści
 		// szerokość (2+2: jedna; 3+3 w etapie 2e: dwie; w skosie płynnie).
-		float n_lanes = floor((w - 3.75) / 3.75 + 0.3);
-		float k_l = floor((uu - 0.75) / 3.75 + 0.5);
-		float div = step(abs(uu - 0.75 - 3.75 * k_l), 0.075) * step(1.0, k_l) * step(k_l, n_lanes - 1.0)
+		float n_lanes = mix(floor((w - 3.75) / 3.75 + 0.3), 2.0, narrow);
+		float k_l = floor((uu - 0.75 * sh) / lw + 0.5);
+		float div = step(abs(uu - 0.75 * sh - lw * k_l), 0.075) * step(1.0, k_l) * step(k_l, n_lanes - 1.0)
 				* step(mod(v, 12.0), 6.0);
 		// Roboty (COLOR.r, etap 2b): linia między kierunkami ciągła.
 		works = layout == 1 ? COLOR.r : 0.0;

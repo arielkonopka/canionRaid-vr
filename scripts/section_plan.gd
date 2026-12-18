@@ -83,6 +83,9 @@ var code: SegmentCode
 var plan: HighwayPlan = null
 ## Budowle (podjazdy -> pas dla wolnych). null = bez pasa dla wolnych.
 var structures: StructurePlan = null
+## Pułapki (wąski most, 10: węższa jezdnia bez poboczy poza strefami).
+## null = bez (testy, bliźniak w Pythonie).
+var traps: TrapPlan = null
 var _zones := {}
 var _last := {}
 
@@ -297,13 +300,19 @@ func limit_marks(d0: float, d1: float) -> Array:
 ## prawego; onc - kierunek przeciwny jadący po NASZEJ jezdni. closing - x
 ## pasa zamykanego (boty zjeżdżają z niego przed skosem) albo NAN.
 ## single - zwykła droga (bez pasa rozdziału po lewej); other_closed - druga
-## jezdnia bez ruchu (roboty / w budowie). Pasy trwające przesuwają się
-## płynnie.
+## jezdnia bez ruchu (roboty / w budowie); narrow - wąski most (pułapka 10,
+## bez pobocza). Pasy trwające przesuwają się płynnie.
 func lanes_at(d: float) -> Dictionary:
 	var z := zone_at(d)
 	var out := {"fwd": [], "onc": [], "width": WIDTH, "single": false, "closing": NAN,
-			"other_closed": false, "slow": NAN}
+			"other_closed": false, "slow": NAN, "narrow": false}
 	if z.is_empty():
+		var nw := traps.bridge_w(d) if traps != null else NAN
+		if not is_nan(nw):
+			out["width"] = nw
+			out["narrow"] = true
+			out["fwd"] = [HighwayGenerator.lane_center(0, false, nw), HighwayGenerator.lane_center(1, false, nw)]
+			return out
 		out["fwd"] = hwy_lanes(2, WIDTH)
 		return out
 	var s: int = z["section"]

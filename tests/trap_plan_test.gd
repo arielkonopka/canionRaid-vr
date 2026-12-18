@@ -51,8 +51,10 @@ func _python_twin() -> void:
 			_fail("pułapka %d: %s, Python %s" % [i, tr, e])
 	if trs.size() > 1 and (absf(float(trs[1]["r_end"]) - 245.0) > 0.01 or int(trs[1]["dir"]) != -1):
 		_fail("łuk k 12: %s" % trs[1])
-	if tp.items(0.0, 150000.0).size() != 319:
-		_fail("elementów do 150 km: %d, Python 319" % tp.items(0.0, 150000.0).size())
+	# 318 (było 319): wąski most (10) przepada, gdy skos wpada w strefę
+	# przekroju.
+	if tp.items(0.0, 150000.0).size() != 318:
+		_fail("elementów do 150 km: %d, Python 318" % tp.items(0.0, 150000.0).size())
 	if absf(tp.gust(59350.0, 3.0) - (-1.89213)) > 0.001:
 		_fail("poryw k 49: %f, Python -1.89213" % tp.gust(59350.0, 3.0))
 	var s := tp.surface_at(13955.0)
@@ -82,6 +84,15 @@ func _invariants(tp: TrapPlan, d1: float, label: String) -> void:
 					ok = true
 			if not ok:
 				_fail("%s: pułapka %d bez budowli %s" % [label, t, tr])
+		if t == 10:
+			# Wąski most: pomost 2 x lane_w, skos poza strefami przekrojów.
+			var tp_l := float(tr["taper"])
+			if absf(tp.bridge_w((float(tr["d"]) + float(tr["end"])) * 0.5) - 2.0 * float(tr["lane_w"])) > 0.001 \
+					or not is_nan(tp.bridge_w(float(tr["d"]) - tp_l - 1.0)) or not is_nan(tp.bridge_w(float(tr["end"]) + tp_l + 1.0)):
+				_fail("%s: szerokość wąskiego mostu %s" % [label, tr])
+			for z in tp.sections.zones(float(tr["d"]) - tp_l, float(tr["end"]) + tp_l):
+				if float(z["end"]) > float(tr["d"]) - tp_l and float(z["start"]) < float(tr["end"]) + tp_l:
+					_fail("%s: wąski most w strefie przekroju %s" % [label, tr])
 		if t == 14:
 			if not lies.is_empty() and k - lies[lies.size() - 1] < SegmentCode.LIE_GAP:
 				_fail("%s: znak kłamie za często %d" % [label, k])

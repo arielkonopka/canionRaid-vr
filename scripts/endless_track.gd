@@ -81,6 +81,7 @@ func _ready() -> void:
 		sections.structures = structures       # pas dla wolnych na podjazdach
 		traps = TrapPlan.new(segcode, structures, sections)
 		_hgen.traps = traps
+		sections.traps = traps                 # wąski most (10) w lanes_at
 	for i in range(1 + AHEAD):
 		_add_section()
 

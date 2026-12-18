@@ -850,6 +850,12 @@ func _extremist_step(delta: float, best: Dictionary, right: Vector3) -> Dictiona
 			var k := 0.0
 			while k <= 400.0:
 				var la: Dictionary = sp.lanes_at(dist + k)
+				# Wąski most (pułapka 10): oba pasy otwarte (węższe, przesunięte),
+				# pobocza brak - balustrada.
+				if bool(la["narrow"]):
+					sh = {}
+					k += 20.0
+					continue
 				var fwd_x: Array = la["fwd"]
 				for li in range(2):
 					if float(lanes[li]["gap"]) <= k:

@@ -56,7 +56,8 @@ var sections: SectionPlan
 ## Budowle (etap 3): granice stref dzielą odcinki, ograniczenie (tunel 100,
 ## zjazd 80), meta "structure" na pierwszym odcinku budowli.
 var structures: StructurePlan
-## Pułapki (etap 4): łuk po prostej (0, 14), plama (12).
+## Pułapki (etap 4): łuk po prostej (0, 14), plama (12), skosy wąskiego
+## mostu (10).
 var traps: TrapPlan
 ## Pogoda (WeatherPlan): mokra jezdnia w strefach opadu - odcinki dzielone
 ## w punktach zmiany nawierzchni (zlecenie warstwa-pogody). null = sucho.
@@ -75,9 +76,17 @@ func _init(p: HighwayPlan, seed_v := 1) -> void:
 ## oś w -(width + median), lustrzanie: jej prawy pas jest dalej od pasa
 ## rozdziału). Pas awaryjny (SHOULDER_R) zostaje wolny - dzisiejszy wzór
 ## (w - 1) / 3 z trzech pasów kładłby auta na nim (spec, docs/AUTOSTRADA.md).
+## Węższa jezdnia niż WIDTH (wąski most, pułapka 10, i jego skos): najpierw
+## znikają pobocza (proporcjonalnie), potem zwężają się pasy - ten sam
+## rozkład rysuje road.gdshader, więc wystarczy sama szerokość.
 static func lane_center(lane: int, oncoming := false, width := WIDTH,
 		median := TrackGenerator.HIGHWAY_MEDIAN) -> float:
-	var from_left := SHOULDER_L + LANE_W * (float(LANES - 1 - clampi(lane, 0, LANES - 1)) + 0.5)
+	var lw := LANE_W
+	var sh := 1.0
+	if width < WIDTH - 0.01:
+		sh = clampf((width - LANES * LANE_W) / (SHOULDER_L + SHOULDER_R), 0.0, 1.0)
+		lw = minf(LANE_W, width / LANES)
+	var from_left := SHOULDER_L * sh + lw * (float(LANES - 1 - clampi(lane, 0, LANES - 1)) + 0.5)
 	var x := -width * 0.5 + from_left            # nasza jezdnia: lewa krawędź + ...
 	if oncoming:
 		return -(width + median) - x             # lustro względem osi drugiej jezdni
@@ -146,6 +155,10 @@ func _next_mark(d: float) -> Dictionary:
 				ms = [float(tr["d"])]
 			elif tk == 12:
 				ms = [float(tr["d"]), float(tr["end"])]
+			elif tk == 10:
+				# Wąski most: szerokość (SectionPlan.lanes_at) liniowa na skosach
+				# - odcinek kończy się na ich początku (d, end to granice mostu).
+				ms = [float(tr["d"]) - float(tr["taper"]), float(tr["end"]) + float(tr["taper"])]
 			for m in ms:
 				if m > d + 0.5 and m < float(best["dist"]):
 					best = {"dist": m, "kind": "trap"}

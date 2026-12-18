@@ -2244,8 +2244,14 @@ func _build_highway() -> void:
 		var rh := (r * Vector3(1, 0, 1)).normalized()
 		var hw := float(smp["width"]) * 0.5
 		var mid := c - r * (hw + med * 0.5)               # środek pasa rozdziału
-		var out_r := c + r * (hw + 0.6)                     # bariera prawa
-		var out_l := c - r * (hw + med + 2.0 * hw + 0.6)    # bariera lewa (druga jezdnia)
+		# Wąski most (pułapka 10): bez poboczy balustrada tuż przy pasie
+		# (0,15 m zamiast 0,6 m), także od pasa rozdziału; na skosie płynnie.
+		var narrow: bool = hwy_traps != null and not is_nan(hwy_traps.bridge_w(float(smp["dist"])))
+		var sh := clampf((hw * 2.0 - 2.0 * HighwayGenerator.LANE_W) / (HighwayGenerator.SHOULDER_L + HighwayGenerator.SHOULDER_R), 0.0, 1.0) if narrow else 1.0
+		var gap := 0.15 + 0.45 * sh
+		var gm := lerpf(0.15, med * 0.5, sh)
+		var out_r := c + r * (hw + gap)                     # bariera prawa
+		var out_l := c - r * (hw + med + 2.0 * hw + gap)    # bariera lewa (druga jezdnia)
 		# Teren pod jezdnią (etap 3d: z pochyleniem teren idzie z drogą,
 		# ROAD_Y niżej) - wcześniej zawsze y = 0.
 		var ty: float = c.y - HighwayGenerator.ROAD_Y if hwy_structures and hwy_structures.slopes else 0.0
@@ -2272,6 +2278,9 @@ func _build_highway() -> void:
 			"vl": Vector3(out_l.x, ty - drop, out_l.z) - rh * TERRAIN_STRIP,
 			# Pobocze między jezdnią a barierą.
 			"sr0": c + r * hw + Vector3.DOWN * 0.03, "sl0": c - r * (hw + med + 2.0 * hw) + Vector3.DOWN * 0.03,
+			# Wąski most: balustrady od pasa rozdziału (nasza i druga jezdnia).
+			"nr": narrow, "nl0": c - r * (hw + gm) + Vector3.UP * 0.5, "nl1": c - r * (hw + gm) + Vector3.UP * 0.85,
+			"no0": c - r * (hw + med - gm) + Vector3.UP * 0.5, "no1": c - r * (hw + med - gm) + Vector3.UP * 0.85,
 		}
 		# W zabudowie miasta (tryb Autostrada) zamiast barier energochłonnych,
 		# trawy i nasypu - chodnik z krawężnikiem (HighwayScenery._sidewalks);
@@ -2303,6 +2312,11 @@ func _build_highway() -> void:
 				_quad_facing(metal, none, q["gr0"], p["gr0"], p["gr1"], q["gr1"], rh)
 			_quad_facing(metal, faces, q["gl0"], p["gl0"], p["gl1"], q["gl1"], rh)
 			_quad_facing(metal, none, q["gl0"], p["gl0"], p["gl1"], q["gl1"], -rh)
+			if p["nr"] or q["nr"]:
+				_quad_facing(metal, faces, q["nl0"], p["nl0"], p["nl1"], q["nl1"], rh)
+				_quad_facing(metal, none, q["nl0"], p["nl0"], p["nl1"], q["nl1"], -rh)
+				_quad_facing(metal, faces, q["no0"], p["no0"], p["no1"], q["no1"], -rh)
+				_quad_facing(metal, none, q["no0"], p["no0"], p["no1"], q["no1"], rh)
 			_quad_facing(grass, faces, q["sr0"], p["sr0"], p["er0"], q["er0"], Vector3.UP)
 			# Pod mostem (etap 3a) i estakadą (3e) bez nasypu - pod pomostem
 			# rzeka albo dolina i filary.

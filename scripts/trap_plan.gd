@@ -44,6 +44,9 @@ const CLEAR := [4.6, 4.4, 4.2, 4.0]
 const TREE_OFF := [3.0, 2.0, 1.2, 0.8]
 const TREE_STEP := 12.0
 const BRIDGE_LANE := [3.75, 3.5, 3.25, 3.0]
+## Skos zwężenia przed wąskim mostem i za nim: L = W * S (SectionPlan.taper_len)
+## dla przesunięcia krawędzi przy 140 km/h (most poza miastem) - 163-228 m.
+const BRIDGE_V := 140.0
 const GUST := [6.0, 9.0, 12.0, 15.0]
 const PATCH_LEN := [30.0, 50.0, 80.0, 120.0]
 const PATCH_GRIP := [0.85, 0.75, 0.6, 0.5]
@@ -57,6 +60,7 @@ var code: SegmentCode
 var structures: StructurePlan
 var sections: SectionPlan
 var _cache := {}
+var _nb_last := {}
 
 
 func _init(p_code: SegmentCode, p_structures: StructurePlan, p_sections: SectionPlan) -> void:
@@ -75,8 +79,8 @@ static func sign_dist(level: int) -> float:
 ## pola rodzaju: 0/14 r, r_end, dir (+1 w prawo), angle [°], tablet (14);
 ## 1 drop_start (początek skosu zwężenia), glare; 6 queue_end (tył korka),
 ## queue_start, hazards; 7 clear; 9 end, tree_off; 10 end, lane_w,
-## shoulder; 11 end, gust; 12 end, grip, kind; 13 end, taper_k,
-## late_arrow, ghost_lines.
+## shoulder, taper (skos przed d i za end); 11 end, gust; 12 end, grip,
+## kind; 13 end, taper_k, late_arrow, ghost_lines.
 func trap(k: int) -> Dictionary:
 	if not _cache.has(k):
 		_cache[k] = _make(k)
@@ -133,10 +137,19 @@ func _make(k: int) -> Dictionary:
 			var z := _structure_in(k, 2)
 			if z.is_empty():
 				return {}
+			var tp := SectionPlan.taper_len((WIDTH - 2.0 * float(BRIDGE_LANE[lvl])) * 0.5, BRIDGE_V)
+			# Skos i pomost poza strefami przekrojów (inaczej szerokość jezdni
+			# skakałaby na granicy strefy, a znak by kłamał) - przepada.
+			var a := float(z["start"]) - tp - 50.0
+			var b := float(z["end"]) + tp + 50.0
+			for sz in sections.zones(a, b):
+				if float(sz["end"]) > a and float(sz["start"]) < b:
+					return {}
 			tr["d"] = float(z["start"])
 			tr["end"] = float(z["end"])
 			tr["lane_w"] = BRIDGE_LANE[lvl]
 			tr["shoulder"] = false
+			tr["taper"] = tp
 		11:
 			var z := _structure_in(k, 6)
 			if z.is_empty():
@@ -271,6 +284,24 @@ func surface_at(d: float) -> Dictionary:
 		if int(tr["trap"]) == 12 and d >= float(tr["d"]) and d < float(tr["end"]):
 			return {"kind": tr["kind"], "grip": tr["grip"]}
 	return {}
+
+
+## Szerokość jezdni na wąskim moście (pułapka 10) w miejscu d albo NAN:
+## na pomoście 2 x lane_w (bez poboczy), na skosie (taper przed i za)
+## liniowo od WIDTH. Rozkład pasów z szerokości - HighwayGenerator.lane_center.
+func bridge_w(d: float) -> float:
+	var tr := _nb_last
+	if tr.is_empty() or d < float(tr["d"]) - float(tr["taper"]) or d >= float(tr["end"]) + float(tr["taper"]):
+		tr = {}
+		for t in traps(d, d + 0.001):
+			if int(t["trap"]) == 10 and d >= float(t["d"]) - float(t["taper"]) and d < float(t["end"]) + float(t["taper"]):
+				tr = t
+		if tr.is_empty():
+			return NAN
+		_nb_last = tr
+	var tp := float(tr["taper"])
+	var f := clampf(minf((d - float(tr["d"]) + tp) / tp, (float(tr["end"]) + tp - d) / tp), 0.0, 1.0)
+	return WIDTH - (WIDTH - 2.0 * float(tr["lane_w"])) * f
 
 
 ## Wiatr boczny [m/s, + w prawo względem kierunku jazdy] na estakadzie
