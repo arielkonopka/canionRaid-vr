@@ -4,7 +4,7 @@ Dokument przekazania dla agenta, który nie pamięta wcześniejszych sesji.
 Ma wystarczyć, żeby od razu kontynuować pracę. Zasady utrzymywania
 dokumentu są w `CLAUDE.md`.
 
-Ostatnia aktualizacja: 2026-11-16 (3e estakada, pas dla wolnych, łuk w tunelu)
+Ostatnia aktualizacja: 2026-12-18 (etap 4a krok 2: pułapki 1, 9, 13; scalenie skrzynki chmury)
 
 ---
 
@@ -1683,11 +1683,28 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   `_build_section_items` (A-1/A-2 z tabliczką "tablet_N", A-15, A-12c,
   A-19, A-30), tablice U-3 (`_chevron_board`), rękaw wiatrowy
   (`_windsock`, nieruchomy). Znak ma meta "sign" i "d" (testy).
-  `tests/trap_drive_test.gd` (luk: trasa 18, 6150 m; plama: trasa 74,
-  8550 m). Jeszcze nie: 1, 6, 9, 10, 13 (krok 2-3), 7 i 11 (czekają na
-  odpowiedzi użytkownika), B-16 / belka / światła awaryjne / drzewa
-  z `items`, drugi przejazd 140 km/h przez łuk poziomu 3 (poziom 3 jest
-  dopiero od km 100).
+  Krok 2 (2026-12-18, w toku): **1 zwężenie za tunelem** -
+  `SectionPlan._make` dla trap 1 i strefy 7 zaczyna skos `DROP_GAP`
+  za wylotem tunelu (dane wprost z kodu odcinka: TrapPlan czyta strefy
+  z SectionPlan, odwrotne wywołanie = rekurencja), znak A-12 z TrapPlan
+  zamiast WARN; **13 roboty trudniejsze** - skos x`WORKS_TAPER`,
+  `late_arrow` (tablica na skosie, poziom >= 1), `ghost_lines` (stare
+  białe linie na skosie, poziom >= 2, `road_color` r 0,3);
+  **9 aleja drzew** - `StuntTrack._tree_alley` (MultiMesh liściastych,
+  pnie z kolizją "rock"), tylko po prawej (z lewej w 1+1 bariera
+  betonowa), bez barierki po prawej w alei. Poprawki z przeglądu PR #114:
+  pułapka 6 bierze tylko podjazd kończący się w odcinku k (k 26 na
+  ziarnie 777 znikła - do 150 km 319 elementów, nie 321), `traps()`
+  liczy zasięg od najdalszego punktu (`queue_start`, `drop_start`).
+  `trap_drive_test`: luk (trasa 18), plama (74), zw_tunel (35),
+  roboty (78), drzewa (123). Poziom 3 zawsze ze znakiem 60 m
+  (`SIGN_AT_3 = true`, decyzja użytkownika 2026-11-17).
+  Jeszcze nie: 6 (korek), 10 (most bez pobocza), 7 (niski wiadukt -
+  decyzja: pułapka na wysokie auta botów), 11 (wiatr - decyzja: jawna
+  siła z podmuchami, `TrapPlan.gust`), B-16 / belka / światła awaryjne
+  z `items`, uwagi z przeglądu PR #116 (inbox `pr116-scalony`: znak bez
+  łuku, piktogramy A-12c / A-19, kolor plamy wg `kind`, przejściówka
+  r -> r_end), drugi przejazd 140 km/h przez łuk poziomu 3.
 - **Budowle (etap 3 urozmaiceń, od 2026-11-14; inbox etap3-budowle)
   - W TOKU, 3a most, 3b tunel, 3c wiadukt kolejowy zrobione**: `StructurePlan` (chmura) w
   `EndlessTrack._ready` (`track.structures`, `STRUCT_SLOPES` false -
@@ -2644,6 +2661,19 @@ nie - komfort VR i wydajność na Queście ocenia użytkownik.
   `drive_test` bez zmian (24.00-24.17), budowle (7 rodzajów), przekroje
   (5) i `trap_drive_test` luk / plama - wszystko OK.
 
+- **Etap 4a, krok 2 (2026-12-18)**: pułapki 1 (zwężenie za tunelem),
+  13 (trudniejsze roboty), 9 (aleja drzew) i poprawki przeglądu PR #114
+  (sekcja 5, "Pułapki"). Scalone zmiany z chmury (PR #118-#120: poziom 3
+  ze znakiem, decyzje o wiadukcie i wietrze, nowe zlecenia: zła jezdnia,
+  wsteczny przy kierownicy w powietrzu, dłonie od spodu). `trap_plan_test`
+  miał zaszyte liczby z Pythona sprzed poprawki pułapki 6 - zaktualizowane
+  (k 26 znika, 319 elementów). Testy: Python OK, `trap_plan_test` OK,
+  `trap_drive_test` luk / plama / zw_tunel / roboty / drzewa OK,
+  `drive_test` 95 x soft/sport/stiff x auto/manual 24,00-24,17 (bez zmian).
+  **Pułapka testów**: `trap_drive_test` jedzie 90 m/s do pułapki, która
+  bywa na 45-56 km - przebieg trwa 11-13 min; zewnętrzny `timeout 400`
+  ucina go bez żadnego wyniku (objaw: pusta linia po "== roboty").
+
 ## 8. Kolejka zadań
 
 Kolejność to kolejność próśb użytkownika; zapytaj, od czego zacząć.
@@ -2653,9 +2683,14 @@ Kolejność to kolejność próśb użytkownika; zapytaj, od czego zacząć.
 (sekcja 9). Zgłoszenia z gogli do zbadania przy następnym podłączeniu:
 czarne kostki w tunelu, błyski na horyzoncie (logcat, zrzut z gogli;
 teren na stałej siatce 50 m może je usunąć - sprawdzić i wpisać).
-Uwagi chmury do TrapPlan (PR #114): pułapka 6 bierze podjazd z k-1..k+1
-(dwa korki w jednym miejscu) i `traps()` filtruje po `end` / `d` + 400 m
-(światła korka poziomu 0 na samej granicy) - poprawić przy 1 / 6.
+**Nowe zlecenia z chmury (2026-11-17 - 2026-12-01, przyjęte 2026-12-18,
+jeszcze nie zrobione)**: inbox `zla-jezdnia-decyzja` (bariera między
+jezdniami znika na jakiś czas, gdy gracz jest na złej jezdni; dystans nie
+rośnie), `wsteczny-powietrzna-kierownica` (kierownica w powietrzu:
+wsteczny drążkiem przez `dedicated_reverse`; błąd `car_audio.gd` na R),
+`dlonie-chwyt-od-spodu` (siatki dłoni obrócone o 90° - podwójna zamiana
+osi przy eksporcie OBJ; obrót `Basis` pod kontrolerem), `pr116-scalony`
+(uwagi do pułapek, sekcja 5 "Pułapki").
 Zrzuty w `structure_drive_test` mylą ujęcia (kamera nie tam, gdzie
 nazwa) - do poprawy. Pas dla wolnych (bez znaku zapowiedzi - do
 rozważenia), łuk w tunelu i lampy dwururowego tunelu w wąwozie zrobione.

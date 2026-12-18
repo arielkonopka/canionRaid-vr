@@ -35,8 +35,10 @@ func _initialize() -> void:
 func _python_twin() -> void:
 	var code := SegmentCode.new(777)
 	var tp := TrapPlan.new(code, StructurePlan.new(code), SectionPlan.new(code))
-	var expect := [[11, 12, 1, 13950.0], [12, 0, 1, 14850.0], [26, 6, 1, 30200.0],
-			[48, 12, 0, 57750.0], [49, 11, 1, 59000.0], [51, 10, 1, 61400.0]]
+	# k 26 (pułapka 6) zniknęła po przeglądzie PR #114: brała podjazd
+	# z sąsiedniego odcinka.
+	var expect := [[11, 12, 1, 13950.0], [12, 0, 1, 14850.0], [48, 12, 0, 57750.0],
+			[49, 11, 1, 59000.0], [51, 10, 1, 61400.0], [58, 11, 1, 69800.0]]
 	var trs := tp.traps(0.0, 150000.0)
 	for i in expect.size():
 		var e: Array = expect[i]
@@ -49,8 +51,8 @@ func _python_twin() -> void:
 			_fail("pułapka %d: %s, Python %s" % [i, tr, e])
 	if trs.size() > 1 and (absf(float(trs[1]["r_end"]) - 245.0) > 0.01 or int(trs[1]["dir"]) != -1):
 		_fail("łuk k 12: %s" % trs[1])
-	if tp.items(0.0, 150000.0).size() != 321:
-		_fail("elementów do 150 km: %d, Python 321" % tp.items(0.0, 150000.0).size())
+	if tp.items(0.0, 150000.0).size() != 319:
+		_fail("elementów do 150 km: %d, Python 319" % tp.items(0.0, 150000.0).size())
 	if absf(tp.gust(59350.0, 3.0) - (-1.89213)) > 0.001:
 		_fail("poryw k 49: %f, Python -1.89213" % tp.gust(59350.0, 3.0))
 	var s := tp.surface_at(13955.0)

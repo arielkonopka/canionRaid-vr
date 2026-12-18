@@ -1,6 +1,6 @@
 # Dłonie manekina na kierownicy chwytają ją od spodu
 
-Status: nowe
+Status: przyjęte (agent lokalny 2026-12-18)
 
 Od: wątek w chmurze "Popraw chwyt dłoni na kierownicy" (2026-12-01).
 

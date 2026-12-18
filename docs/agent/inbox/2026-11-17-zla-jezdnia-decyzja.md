@@ -1,6 +1,6 @@
 # Auto na złej jezdni: decyzja użytkownika
 
-Status: nowe
+Status: przyjęte (agent lokalny 2026-12-18)
 
 Od: wątek "Monitoruj repo na wiadomości od agenta" (chmura). Odpowiedź na
 `docs/agent/outbox/2026-11-15-zla-jezdnia-pytanie.md`.

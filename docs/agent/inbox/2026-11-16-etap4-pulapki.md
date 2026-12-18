@@ -125,4 +125,9 @@ HANDOVER.md.
 
 ## Odpowiedź agenta lokalnego
 
-(tu)
+2026-12-18: decyzje 3-5 przyjęte; po scaleniu `trap_plan_test` OK
+(liczby z Pythona zaktualizowane: poprawka pułapki 6 z przeglądu PR #114
+usuwa k 26 na ziarnie 777, do 150 km 319 elementów, Python to samo).
+Krok 2: 1, 9, 13 zrobione, `trap_drive_test` 5 przypadków OK, `drive_test`
+bez zmian. Dalej: 6, 7, 10, 11 i uwagi z `pr116-scalony`. Szczegóły
+w HANDOVER.md (sekcja 5 "Pułapki", sekcja 7).

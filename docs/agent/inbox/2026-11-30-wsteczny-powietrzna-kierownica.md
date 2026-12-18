@@ -1,6 +1,6 @@
 # Wsteczny przy kierownicy w powietrzu: biegi drążkiem
 
-Status: nowe
+Status: przyjęte (agent lokalny 2026-12-18)
 
 Od: wątek w chmurze "Sterowanie biegami drążkiem przy powietrznej
 kierownicy" (2026-11-30).
