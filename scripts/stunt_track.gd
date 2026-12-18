@@ -42,13 +42,21 @@ const SURFACES := {
 	# poprzeczne (road.gdshader layout 3) - widoczna z daleka przy 400 km/h
 	# (przegląd renderów 2026-11-10: "wygląda jak zwykła droga").
 	"kicker": {"label": "skocznia", "grip": 1.0},
-	# Plama na jezdni (etap 4, pułapka 12; TrapPlan.PATCH_GRIP wg poziomu):
-	# frezowana, olej, koleiny, żwir - jawnie inna nawierzchnia.
-	"patch0": {"label": "łata", "grip": 0.85},
-	"patch1": {"label": "łata", "grip": 0.75},
-	"patch2": {"label": "łata", "grip": 0.6},
-	"patch3": {"label": "łata", "grip": 0.5},
+	# Plama na jezdni (etap 4, pułapka 12): "patch_<rodzaj><poziom>" - wygląd
+	# z rodzaju (frezowana, olej, koleiny, żwir - zapowiedź mówi prawdę),
+	# przyczepność z poziomu (TrapPlan.PATCH_GRIP; przegląd PR #116).
+	"patch_milled0": {"label": "frezowana", "grip": 0.85}, "patch_milled1": {"label": "frezowana", "grip": 0.75},
+	"patch_milled2": {"label": "frezowana", "grip": 0.6}, "patch_milled3": {"label": "frezowana", "grip": 0.5},
+	"patch_oil0": {"label": "olej", "grip": 0.85}, "patch_oil1": {"label": "olej", "grip": 0.75},
+	"patch_oil2": {"label": "olej", "grip": 0.6}, "patch_oil3": {"label": "olej", "grip": 0.5},
+	"patch_ruts0": {"label": "koleiny", "grip": 0.85}, "patch_ruts1": {"label": "koleiny", "grip": 0.75},
+	"patch_ruts2": {"label": "koleiny", "grip": 0.6}, "patch_ruts3": {"label": "koleiny", "grip": 0.5},
+	"patch_gravel0": {"label": "żwir", "grip": 0.85}, "patch_gravel1": {"label": "żwir", "grip": 0.75},
+	"patch_gravel2": {"label": "żwir", "grip": 0.6}, "patch_gravel3": {"label": "żwir", "grip": 0.5},
 }
+## Wygląd plamy wg rodzaju: [kolor asfaltu, połysk (wetness w road.gdshader)].
+const PATCH_LOOK := {"milled": [Color("#4c4842"), 0.0], "oil": [Color("#1e1c1a"), 0.35],
+		"ruts": [Color("#2c2a28"), 0.15], "gravel": [Color("#5e5548"), 0.0]}
 
 const DEFAULT_TRACK: Array[Dictionary] = [
 	{"len": 60.0, "width": 9.0},
@@ -653,11 +661,13 @@ func _surface_material(surf: String) -> Material:
 		# Kolory ustalone z użytkownikiem: sucha #404040, mokra #101010,
 		# oblodzona #304070.
 		var colors := {"dry": Color("#404040"), "wet": Color("#101010"), "ice": Color("#304070"),
-				"kicker": Color("#404040"), "patch0": Color("#4c4842"), "patch1": Color("#2c2a28"),
-				"patch2": Color("#1e1c1a"), "patch3": Color("#5e5548")}
-		m.set_shader_parameter("asphalt", colors[surf])
-		if surf == "patch1" or surf == "patch2":
-			m.set_shader_parameter("wetness", 0.35)        # tłusty połysk
+				"kicker": Color("#404040")}
+		if surf.begins_with("patch_"):
+			var look: Array = PATCH_LOOK[surf.substr(6, surf.length() - 7)]
+			m.set_shader_parameter("asphalt", look[0])
+			m.set_shader_parameter("wetness", look[1])     # olej / woda w koleinach: połysk
+		else:
+			m.set_shader_parameter("asphalt", colors[surf])
 		_shared_mats[key] = m
 	return _shared_mats[key]
 
@@ -1153,6 +1163,19 @@ func _road_sign(dist: float, kind: String, value := 0, plate := "", lift := 0.0)
 					for k in [-1.0, 1.0]:
 						var b := _sign_box(root, Vector3(0.12, 0.035, 0.01), face + Vector3(0.05 * k, -0.05, 0.03), sym)
 						b.rotation = Vector3(0, 0, 0.45 * -k)
+				"A-12c":
+					# Zwężenie dwustronne: krawędzie jezdni z obu stron zbiegają się ku górze.
+					for k in [-1.0, 1.0]:
+						_sign_box(root, Vector3(0.03, 0.09, 0.01), face + Vector3(0.095 * k, -0.15, 0.03), sym)
+						var sl := _sign_box(root, Vector3(0.03, 0.09, 0.01), face + Vector3(0.07 * k, -0.07, 0.03), sym)
+						sl.rotation = Vector3(0, 0, 0.6 * k)
+						_sign_box(root, Vector3(0.03, 0.1, 0.01), face + Vector3(0.045 * k, 0.03, 0.03), sym)
+				"A-19":
+					# Boczny wiatr: rękaw na maszcie, wydęty w prawo.
+					_sign_box(root, Vector3(0.025, 0.3, 0.01), face + Vector3(-0.11, -0.05, 0.03), sym)
+					for k in 3:
+						var sz := 0.075 - 0.015 * float(k)
+						_sign_box(root, Vector3(0.065, sz, 0.01), face + Vector3(-0.06 + 0.068 * float(k), 0.065 - 0.01 * float(k), 0.03), sym)
 				_:
 					_sign_text(root, "!", face + Vector3(0, -0.06, 0.03), 0.006, Color.BLACK)
 	if plate != "":
@@ -2559,7 +2582,7 @@ func _build_section_items() -> void:
 			"hazard_lights":
 				pass                       # miga tył korka (boty, SegmentEvents._update_jams)
 			"patch_milled", "patch_oil", "patch_ruts", "patch_gravel":
-				pass                       # plama to nawierzchnia "patch<poziom>" (generator)
+				pass                       # plama to nawierzchnia "patch_<rodzaj><poziom>" (generator)
 			"tree":
 				# Tylko po prawej: z lewej w 1+1 jest pas rozdziału 3 m z barierą
 				# betonową (drzewa stałyby w niej albo na drugiej jezdni).

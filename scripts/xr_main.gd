@@ -2444,6 +2444,7 @@ func _process(delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	_update_rain(delta)
 	_update_weather_look(delta)
+	_update_glare(delta)
 	Perf.add("deszcz", t0)
 	_update_traffic_audio(delta)
 	_log_perf(delta)
@@ -3540,6 +3541,8 @@ func _update_env(s: Dictionary) -> void:
 	var roof := bool(s.get("roof", false))
 	if roof and not _was_roof:
 		Perf.mark("tunnel_enter")
+	if _was_roof and not roof:
+		_glare_check()
 	_was_roof = roof
 	_env.set_env(roof, _rain_target)
 	var space := car.get_world_3d().direct_space_state
@@ -3553,6 +3556,41 @@ func _update_env(s: Dictionary) -> void:
 		var hit := space.intersect_ray(q)
 		d.append(from.distance_to(hit["position"]) if hit else 60.0)
 	_env.set_walls(d[0], d[1])
+
+
+## Olśnienie na wylocie tunelu z pułapką 1 (glare): ekspozycja tonemapu
+## skacze i opada w GLARE_TIME s - oko przyzwyczajone do tunelu. Jedna
+## liczba w Environment na klatkę (tani efekt, także na Queście).
+const GLARE_TIME := 1.6
+const GLARE_GAIN := 1.4                  # ekspozycja x (1 + tyle) na początku
+var _glare_t := 0.0
+var _glare_base := -1.0
+
+
+func _glare_check() -> void:
+	var tp: TrapPlan = track.get("traps") if _endless else null
+	if tp == null:
+		return
+	for tr in tp.traps(_last_safe_dist - 60.0, _last_safe_dist + 60.0):
+		if int(tr["trap"]) == 1 and bool(tr.get("glare", false)) \
+				and absf(float(tr["d"]) - _last_safe_dist) < 60.0:
+			_glare_t = GLARE_TIME
+
+
+func _update_glare(delta: float) -> void:
+	if _glare_t <= 0.0 and _glare_base < 0.0:
+		return
+	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if we == null or we.environment == null:
+		_glare_t = 0.0
+		return
+	if _glare_base < 0.0:
+		_glare_base = we.environment.tonemap_exposure
+	_glare_t = maxf(_glare_t - delta, 0.0)
+	var k := _glare_t / GLARE_TIME
+	we.environment.tonemap_exposure = _glare_base * (1.0 + GLARE_GAIN * k * k)
+	if _glare_t <= 0.0:
+		_glare_base = -1.0
 
 
 ## Wydajność do logu co 5 s (na goglach: ./quest.sh log) - po tym

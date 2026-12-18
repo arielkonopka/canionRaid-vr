@@ -62,6 +62,11 @@ func _python_twin() -> void:
 		_fail("znak A-12c k 51: %s, Python 61065.1025" % [ns])
 	if absf(tp.gust(59350.0, 3.0) - (-1.89213)) > 0.001:
 		_fail("poryw k 49: %f, Python -1.89213" % tp.gust(59350.0, 3.0))
+	# Skreślony przez generator (kurs na trasie) - bez znaku i tablic U-3.
+	var n_before := tp.items(0.0, 150000.0).size()
+	tp.drop(12)
+	if not tp.trap(12).is_empty() or tp.items(0.0, 150000.0).size() != n_before - 7:
+		_fail("skreślony łuk k 12 dalej ma elementy: %d -> %d" % [n_before, tp.items(0.0, 150000.0).size()])
 	var s := tp.surface_at(13955.0)
 	if String(s.get("kind", "")) != "ruts" or absf(float(s.get("grip", 0.0)) - 0.75) > 0.001:
 		_fail("plama k 11: %s" % s)
@@ -81,6 +86,8 @@ func _invariants(tp: TrapPlan, d1: float, label: String) -> void:
 			_fail("%s: pułapka spoza 4a %s" % [label, tr])
 		if (t == 0 or t == 14) and tp._busy(float(tr["d"]) - TrapPlan.STRAIGHT_BEFORE, float(tr["d"]) + 500.0):
 			_fail("%s: łuk bez prostej %s" % [label, tr])
+		if (t == 0 or t == 14) and TrapPlan.curve_shape(tr).is_empty():
+			_fail("%s: łuk się nie mieści (znak bez łuku) %s" % [label, tr])
 		var need := {1: 1, 7: 3, 10: 2, 11: 6}
 		if need.has(t):
 			var ok := false

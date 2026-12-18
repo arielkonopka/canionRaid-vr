@@ -9,10 +9,15 @@ extends SceneTree
 ## auta - sprawdza obecność, miejsce i światła korka, nie hamowanie),
 ## wiadukt_niski (7, trasa 109: 39,8 km, poziom 2),
 ## most_waski (10, trasa 258, 41 km, poziom 1),
-## wiatr (11, trasa 159: estakada 54,2 km, poziom 2).
+## wiatr (11, trasa 159: estakada 54,2 km, poziom 2), luk140 (0 poziom 3,
+## trasa 997 od km 98: drugi przejazd ze spec - fizycznie 140 km/h przez łuk,
+## auto ma wypaść albo się ślizgać; trasa startuje od START, bo poziom 3 jest
+## za km 100).
 
 const KINDS := {"luk": [18, 0], "plama": [74, 12], "zw_tunel": [35, 1], "roboty": [78, 13], "drzewa": [123, 9],
-		"korek": [288, 6], "wiadukt_niski": [109, 7], "most_waski": [258, 10], "wiatr": [159, 11]}
+		"korek": [288, 6], "wiadukt_niski": [109, 7], "most_waski": [258, 10], "wiatr": [159, 11],
+		"luk140": [997, 0]}
+const START := {"luk140": 98000.0}
 
 var main
 var kind := "luk"
@@ -33,6 +38,18 @@ var yaw_in := NAN
 var yaw_out := NAN
 var signs := {}
 var u3s := {}
+var mid_len := 0.0                 # długość przejściówki r -> r_end (krzywizna pośrednia)
+var last_p := NAN
+var bot: StuntCar = null           # bot przy limicie na łuku (przegląd PR #116)
+var bot_off := 0.0                 # najdalej od osi jezdni [m]
+var bot_vmin := INF
+var bot_done := false
+# luk140
+var drv: Node = null               # wejścia auta po xr_main (process_physics_priority)
+var free_dev := 0.0                # najdalej od środka pasu [m]
+var free_beta := 0.0               # największy kąt znoszenia [°]
+var free_road := true
+var free_vin := 0.0
 # plama
 var patch_samples := 0
 var patch_ok := 0
@@ -130,6 +147,7 @@ func _initialize() -> void:
 		elif a != "":
 			out_dir = a
 	EndlessTrack.test_seed = int(KINDS[kind][0])
+	EndlessTrack.test_start_dist = float(START.get(kind, 0.0))
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 
@@ -145,11 +163,13 @@ func _physics_process(_delta: float) -> bool:
 	if f == 5:
 		main.race_state = main.Race.RACING
 		main.seg_rhythm = false
-		main.car.place(main._safe_pose(300.0))
+		var st0 := float(START.get(kind, 0.0))
+		main.start_distance = maxf(main.start_distance, st0)
+		main.car.place(main._safe_pose(st0 + 300.0))
 		main.car._settle_t = 0.0
-		main._last_safe_dist = 300.0
-		for t in main.track.traps.traps(0.0, 60000.0):
-			if int(t["trap"]) == int(KINDS[kind][1]):
+		main._last_safe_dist = st0 + 300.0
+		for t in main.track.traps.traps(st0 + 2000.0, st0 + 60000.0):
+			if int(t["trap"]) == int(KINDS[kind][1]) and (kind != "luk140" or int(t["level"]) == 3):
 				tr = t
 				break
 		if tr.is_empty():
@@ -165,6 +185,10 @@ func _physics_process(_delta: float) -> bool:
 	if f > Engine.physics_ticks_per_second * 60 * 20:
 		_check(false, "test w limicie czasu (20 min gry)")
 		return _end()
+	if main.race_state == main.Race.FINISHED:
+		# Koniec żyć (zdarzenia odcinków: zasadzka, ekstremista) - bez czekania 20 min.
+		_check(false, "koniec jazdy przed końcem testu (dystans %.0f m)" % main._last_safe_dist)
+		return _end()
 	var p: float = main._last_safe_dist
 	var d0 := float(tr["d"])
 	var d1 := float(tr.get("end", d0 + 400.0))
@@ -176,6 +200,10 @@ func _physics_process(_delta: float) -> bool:
 		# zwężonej jezdni.
 		v = float(main.track.sample_at(p)["limit"]) / 3.6
 		lane_x = main.hwy_lane_at(0, p + 2.0)
+	if kind == "luk140":
+		v = 90.0 if p < d0 - 2500.0 else 140.0 / 3.6
+		if p > d0 - 400.0:
+			return _free_drive(p, d0)
 	var cxf: Transform3D = main.track.transform_at_distance(p + 2.0)
 	var off: float = (main.car.global_position - cxf.origin).dot(cxf.basis.x) - lane_x
 	var in_wind := kind == "wiatr" and p > d0 - 300.0 and p < d1 + 100.0
@@ -215,7 +243,17 @@ func _physics_process(_delta: float) -> bool:
 			var k := absf(angle_difference(y, y3)) / 10.0
 			if k > 1e-5:
 				min_r = minf(min_r, 1.0 / k)
-		if p > d0 + 600.0 and is_nan(yaw_out):
+		# Przejściówka r -> r_end: krzywizna pośrednia (bez skoku na granicy).
+		if p > d0 and p < d0 + 500.0 and not is_nan(last_p):
+			var y4: float = main.track.transform_at_distance(p + 2.0).basis.get_euler().y
+			var k2 := absf(angle_difference(y, y4)) / 2.0
+			var k_a := 1.0 / float(tr["r"])
+			var k_b := 1.0 / float(tr["r_end"])
+			if absf(k2 - (k_a + k_b) * 0.5) < (k_b - k_a) * 0.2:
+				mid_len += p - last_p
+		last_p = p
+		_watch_bot(p, d0)
+		if p > d0 + 600.0 and is_nan(yaw_out) and (bot_done or p > d0 + 1200.0):
 			yaw_out = y
 			_scan_items(d0)
 			if pending == "":
@@ -632,6 +670,75 @@ func _gust_window(p: float) -> float:
 		var tau := FREE_T * (float(i) + 0.5) / 20.0
 		sum += absf(float(main.track.traps.gust(p + v * tau, t0 + tau)))
 	return sum / 20.0
+## Bot spokojny przy limicie wjeżdża w łuk przed graczem (lewy pas, gracz
+## jedzie 20 m/s - bot zostaje w zasięgu fizyki). Ma się wyrobić: hamuje
+## z profilu krzywizny (BotDriver._calm_speed), bez skoku krzywizny r -> r_end.
+func _watch_bot(p: float, d0: float) -> void:
+	if bot == null and p > d0 - 250.0 and not bot_done:
+		main._spawn_bot(p + 60.0, 1, -1.0)
+		if not main._bots.is_empty():
+			bot = main._bots[-1]
+		return
+	if bot == null or bot_done:
+		return
+	if not is_instance_valid(bot) or not main._bots.has(bot):
+		bot_done = true
+		bot_off = INF
+		return
+	var bd: BotDriver = main._drv(bot)
+	if bd.dist > d0 - 20.0 and bd.dist < d0 + 420.0:
+		var bx: Transform3D = main.track.transform_at_distance(bd.dist)
+		bot_off = maxf(bot_off, absf((bot.global_position - bx.origin).dot(bx.basis.x)))
+		bot_vmin = minf(bot_vmin, bot.speed * 3.6)
+	if bd.dist > d0 + 420.0:
+		bot_done = true
+
+
+## luk140: auto jedzie samo (fizyka), kierownica jak u bota (PathSteer),
+## gaz trzyma 140 km/h, bez hamowania - kierowca zignorował znak i U-3.
+func _free_drive(p: float, d0: float) -> bool:
+	if drv == null:
+		var gd := GDScript.new()
+		gd.source_code = "extends Node\nvar car\nvar thr := 0.0\nvar steer := 0.0\n" \
+				+ "func _physics_process(_d):\n\tcar.throttle = thr\n\tcar.brake = 0.0\n\tcar.steer = steer\n\tcar.handbrake = 0.0\n"
+		gd.reload()
+		drv = Node.new()
+		drv.set_script(gd)
+		drv.set("car", main.car)
+		# Po xr_main (który czyta wejście gracza), przed autem.
+		drv.process_physics_priority = 5
+		main.car.process_physics_priority = 10
+		main.add_child(drv)
+		free_vin = main.car.speed * 3.6
+	main._grace_t = 1.0
+	for b in main._bots:
+		main.car.add_collision_exception_with(b)
+	var info: Dictionary = main.track.lateral_offset(main.car.global_position)
+	if info.is_empty() or not info.has("sample"):
+		free_road = false
+		return _end()
+	var sm: Dictionary = info["sample"]
+	# Dystans z próbki pod autem (_last_safe_dist bywał zamrożony w swobodnej jeździe).
+	p = maxf(p, float(sm["dist"]))
+	var lane: float = main.hwy_lane_off(0)
+	var off := float(info["offset"]) - lane
+	var tf: Vector3 = main.track.global_basis * (sm["fwd"] as Vector3)
+	var head_err: float = (-main.car.global_basis.z).signed_angle_to(tf, main.car.global_basis.y)
+	var a: Transform3D = main.track.transform_at_distance(p)
+	var b: Transform3D = main.track.transform_at_distance(p + 10.0)
+	var curve := (-a.basis.z).signed_angle_to(-b.basis.z, Vector3.UP) / 10.0
+	drv.set("steer", PathSteer.steer(main.car, off, head_err, curve))
+	drv.set("thr", 1.0 if main.car.speed * 3.6 < 140.0 else 0.0)
+	if p > d0 - 5.0 and p < d0 + 450.0:
+		free_dev = maxf(free_dev, absf(off))
+		free_beta = maxf(free_beta, absf(PathSteer.beta_deg(main.car)))
+		if absf(float(info["offset"])) > float(sm["width"]) * 0.5 + 0.5:
+			free_road = false
+		if main.race_state == main.Race.EXPLODING:
+			free_road = false
+	if p > d0 + 450.0 or f > Engine.physics_ticks_per_second * 60 * 20 or not free_road:
+		return _end()
+	return false
 
 
 ## Znaki w kawałkach wokół pułapki (RoadSign_*, U3).
@@ -677,7 +784,13 @@ func _jam_lvl3_check(p: float) -> String:
 
 
 func _end() -> bool:
-	if not tr.is_empty():
+	if not tr.is_empty() and kind == "luk140":
+		var sh := TrapPlan.curve_shape(tr)
+		print("  luk140: R %.0f -> %.0f m, kąt %.0f°, wjazd %.0f km/h; najdalej od pasa %.1f m, znoszenie %.1f°, na jezdni %s" \
+				% [tr["r"], tr["r_end"], rad_to_deg(float(sh.get("ang", 0.0))), free_vin, free_dev, free_beta, str(free_road)])
+		_check(not free_road or free_dev > 1.75 or free_beta > 4.0,
+				"140 km/h na łuku poziomu 3: auto wypada z pasa albo się ślizga (dowód, że pułapka działa)")
+	elif not tr.is_empty():
 		_check(lives_lost == 0, "przejazd przez pułapkę bez utraty życia")
 		if kind == "luk":
 			_check(straight_dev < 1e-3, "prosta %.0f m przed łukiem (maks. krzywizna %.5f 1/m)" % [TrapPlan.STRAIGHT_BEFORE, straight_dev])
@@ -686,6 +799,13 @@ func _end() -> bool:
 			_check(absf(min_r - float(tr["r_end"])) < float(tr["r_end"]) * 0.2,
 					"najciaśniej R %.0f m (plan r_end %.0f)" % [min_r, tr["r_end"]])
 			_check(u3s.size() >= 6, "tablice U-3 na łuku (%d)" % u3s.size())
+			var mid := float(TrapPlan.curve_shape(tr).get("mid", 0.0))
+			if mid > 10.0:
+				_check(mid_len > mid * 0.4, "przejściówka r -> r_end bez skoku krzywizny (%.0f m, plan %.0f m)" % [mid_len, mid])
+			# Całe auto (pół szerokości ~0,95 m) na jezdni. Bez krzywizny
+			# w sterowaniu bota (BotDriver, przed przeglądem PR #116) 5,9 m.
+			_check(bot_done and bot_off + 0.95 < float(HighwayGenerator.WIDTH) * 0.5,
+					"bot przy limicie wyrabia się na łuku (najdalej %.1f m od osi, najwolniej %.0f km/h)" % [bot_off, bot_vmin])
 			var want := "curve_r" if int(tr["dir"]) > 0 else "curve_l"
 			var sd := TrapPlan.sign_dist(int(tr["level"]))
 			_check(signs.has(want) and absf(float(signs[want]) - (float(tr["d"]) - sd)) < 5.0,

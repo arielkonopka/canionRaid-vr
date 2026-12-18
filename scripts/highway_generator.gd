@@ -152,7 +152,9 @@ func _next_mark(d: float) -> Dictionary:
 			var tk := int(tr["trap"])
 			var ms: Array = []
 			if tk == 0 or tk == 14:
-				ms = [float(tr["d"])]
+				# Początek prostej przed łukiem też: tam generator sprawdza, czy
+				# łuk się zmieści (kurs już się nie zmieni), zanim powstanie znak.
+				ms = [float(tr["d"]) - TrapPlan.STRAIGHT_BEFORE, float(tr["d"])]
 			elif tk == 12:
 				ms = [float(tr["d"]), float(tr["end"])]
 			elif tk == 10:
@@ -175,6 +177,16 @@ func _next_mark(d: float) -> Dictionary:
 
 func _module(out: Array, state: Dictionary, meta: Dictionary) -> void:
 	var d: float = state["dist"]
+	# Prosta przed łukiem pułapki: kurs do łuku już się nie zmieni. Łuk się
+	# nie mieści -> pułapka skreślona, zanim powstanie kawałek ze znakiem
+	# (przegląd PR #116: "znak bez łuku"), dalej zwykła trasa.
+	if traps:
+		for tr in traps.traps(d - 1.0, d + TrapPlan.STRAIGHT_BEFORE + 10.0):
+			var td := float(tr["d"])
+			if (int(tr["trap"]) == 0 or int(tr["trap"]) == 14) and td > d + 0.5 \
+					and td - d <= TrapPlan.STRAIGHT_BEFORE + 10.0 \
+					and TrapPlan.curve_shape(tr, float(state.get("yaw", 0.0))).is_empty():
+				traps.drop(int(tr["k"]))
 	var mark := _next_mark(d)
 	var room: float = float(mark["dist"]) - d
 	# Objazd zaczyna się tutaj: prosta przez całą jego długość (rampa stoi
@@ -217,13 +229,9 @@ func _module(out: Array, state: Dictionary, meta: Dictionary) -> void:
 	var prev_city := plan.city_at(d - 1.0)
 	if not prev_city.is_empty() and absf(float(prev_city["end"]) - d) < 0.5:
 		meta["city_end"] = prev_city
-	if room < MIN_MODULE * 2.0:
-		_seg(out, state, room, 0.0, 0.0, meta)
-		return
-	var in_city := not city.is_empty()
-	var roll := rng.randf()
 	# Pułapka "łuk po długiej prostej" (0, 14): tutaj łuk, a STRAIGHT_BEFORE
-	# przed nim tylko prosta (żadnych losowych łuków).
+	# przed nim tylko prosta (żadnych losowych łuków). Przed skrótem "mało
+	# miejsca" niżej - łuk sam sprawdza, czy się mieści.
 	if traps:
 		for tr in traps.traps(d - 1.0, d + TrapPlan.STRAIGHT_BEFORE + 10.0):
 			var tk := int(tr["trap"])
@@ -233,9 +241,15 @@ func _module(out: Array, state: Dictionary, meta: Dictionary) -> void:
 			if absf(td - d) < 0.5:
 				if _trap_curve(out, state, meta, room, tr):
 					return
+				traps.drop(int(tr["k"]))       # awaryjnie; zwykle skreślony wcześniej
 			elif td > d and td - d <= TrapPlan.STRAIGHT_BEFORE + 10.0:
 				_seg(out, state, room, 0.0, 0.0, meta)
 				return
+	if room < MIN_MODULE * 2.0:
+		_seg(out, state, room, 0.0, 0.0, meta)
+		return
+	var in_city := not city.is_empty()
+	var roll := rng.randf()
 	# Tunel (3b): "curved" - jeden łuk od wlotu dopasowany do długości rury,
 	# inne tunele proste (wcześniej łuk w tunelu wypadał losowo).
 	var tz: Dictionary = structures.zone_at(d + 0.5) if structures else {}
@@ -289,28 +303,24 @@ func _curve(out: Array, state: Dictionary, meta: Dictionary, room: float, in_cit
 
 
 ## Łuk pułapki (TrapPlan 0 / 14): promień r, w drugiej połowie r_end
-## (zaciska się), kierunek i kąt z planu, ograniczenie BEZ zmian (to jest
-## pułapka - ostrzega tylko znak i tablice U-3). false = nie mieści się.
+## (zaciska się, z przejściówką bez skoku krzywizny), kierunek i kąt
+## z planu, ograniczenie BEZ zmian (to jest pułapka - ostrzega tylko znak
+## i tablice U-3). Kształt: TrapPlan.curve_shape. false = nie mieści się.
 func _trap_curve(out: Array, state: Dictionary, meta: Dictionary, room: float, tr: Dictionary) -> bool:
-	var yaw: float = state.get("yaw", 0.0)
-	var dir := float(tr["dir"])
-	var r1 := float(tr["r"])
-	var r2 := float(tr["r_end"])
-	# Kurs nie dalej niż MAX_YAW + 20° od startu (pułapka ma swój kierunek
-	# ze znaku, nie odwracamy go).
-	var ang := minf(deg_to_rad(float(tr["angle"])), MAX_YAW + deg_to_rad(20.0) - dir * yaw)
-	var l1 := ang * 0.5 * r1 - EASE * 0.5
-	var l2 := ang * 0.5 * r2 - EASE * 0.5
-	if ang < deg_to_rad(10.0) or l1 < 10.0 or l2 < 10.0 or l1 + l2 + 2.0 * EASE > room:
+	var sh := TrapPlan.curve_shape(tr, float(state.get("yaw", 0.0)))
+	if sh.is_empty() or float(sh["len"]) > room:
 		return false
-	var k1 := rad_to_deg(1.0 / r1) * dir
-	var k2 := rad_to_deg(1.0 / r2) * dir
+	var dir := float(tr["dir"])
+	var k1 := rad_to_deg(1.0 / float(tr["r"])) * dir
+	var k2 := rad_to_deg(1.0 / float(tr["r_end"])) * dir
+	var l := float(sh["l"])
 	var bank := BANK * dir
-	meta["arc"] = {"r": r2, "dir": int(dir)}
+	meta["arc"] = {"r": float(tr["r_end"]), "dir": int(dir)}
 	meta["trap"] = int(tr["trap"])
 	_seg(out, state, EASE, k1 * 0.5, bank, meta)
-	_seg(out, state, l1, k1, bank, {})
-	_seg(out, state, l2, k2, bank, {})
+	_seg(out, state, l, k1, bank, {})
+	_seg(out, state, float(sh["mid"]), (k1 + k2) * 0.5, bank, {})
+	_seg(out, state, l, k2, bank, {})
 	_seg(out, state, EASE, k2 * 0.5, 0.0, {})
 	return true
 
@@ -342,12 +352,13 @@ func _seg(out: Array, state: Dictionary, length: float, curve: float, bank: floa
 				_seg(out, state, length - cut, curve, bank, {}, width, limit)
 				return
 	var surf := weather.surface(d + 0.25) if weather else "dry"
-	# Plama (pułapka 12): nawierzchnia "patch<poziom>" (granice to znaczniki
-	# z _next_mark, więc odcinek leży w całości w plamie albo poza nią).
+	# Plama (pułapka 12): nawierzchnia "patch_<rodzaj><poziom>" - wygląd
+	# z rodzaju, przyczepność z poziomu (granice to znaczniki z _next_mark,
+	# więc odcinek leży w całości w plamie albo poza nią).
 	if traps:
 		var pt := traps.surface_at(d + 0.25)
 		if not pt.is_empty():
-			surf = "patch%d" % maxi(TrapPlan.PATCH_GRIP.find(float(pt["grip"])), 0)
+			surf = "patch_%s%d" % [pt["kind"], maxi(TrapPlan.PATCH_GRIP.find(float(pt["grip"])), 0)]
 	# Przekrój (etap 2c-2e): szerokość na końcu odcinka (StuntTrack przechodzi
 	# płynnie od poprzedniej), odcinki dzielone w punktach strefy.
 	if sections and is_equal_approx(width, WIDTH):

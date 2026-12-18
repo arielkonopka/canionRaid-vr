@@ -53,6 +53,9 @@ var rng := RandomNumberGenerator.new()
 ## Testy sceny gry: stałe ziarno trasy bez Bench (ustawiane przed wczytaniem
 ## main.tscn; w grze 0 = losowo).
 static var test_seed := 0
+## Testy sceny: start trasy Autostrada od tego dystansu (start_dist), np.
+## pułapka poziomu 3 dopiero za km 100 (trap_drive_test -- luk140).
+static var test_start_dist := 0.0
 var _chunks: Array[StuntTrack] = []
 var _sections := 0                 # ile sekcji wygenerowano
 var _current := 0                  # indeks kawałka z autem w _chunks
@@ -61,6 +64,8 @@ var _checkpoints: Array[float] = []    # dystans bram punktów kontrolnych
 
 func _ready() -> void:
 	rng.seed = seed_value if seed_value != 0 else (test_seed if test_seed != 0 else int(Time.get_ticks_usec()))
+	if test_start_dist > 0.0 and start_dist <= 0.0:
+		start_dist = test_start_dist
 	if autostrada:
 		var sv := rng.randi()
 		plan_seed = sv

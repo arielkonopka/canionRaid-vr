@@ -354,15 +354,24 @@ func _drive_step(delta: float) -> void:
 		var lg := ExtremistBrain.LAT_GRIP if extremist else LAT_GRIP
 		var lat_max := clampf(atan(lg * grip * 9.8 * car._wheelbase / (v * v)) / deg_to_rad(full), 0.05, 1.0)
 		lat = clampf(lat, -lat_max, lat_max)
-	car.steer = clampf(lat - head_err * 2.5, -1.0, 1.0) \
+	var ahead_i := mini(_win_hint + 5, _window.size() - 1)
+	var f1: Vector3 = _window[ahead_i]["fwd"]
+	var span := maxf(float(_window[ahead_i]["dist"]) - dist, 1.0)
+	var curve := (best["fwd"] as Vector3).signed_angle_to(f1, car.global_basis.y) / span
+	# Krzywizna toru wprost (kąt kinematyczny L/R): bez niej łuk trzymał
+	# tylko błąd kursu i położenia - na łuku pułapki R 245 przy 133 km/h bot
+	# odjeżdżał 2,9 m na zewnątrz, aż na krawędź (trap_drive_test -- luk).
+	var ff := 0.0
+	if v > 8.0:
+		var full_ff := car.max_steer_deg
+		if car.steer_assist:
+			full_ff = lerpf(car.max_steer_deg, car.high_speed_steer_deg, clampf(v / car.steer_assist_speed, 0.0, 1.0))
+		ff = -atan(car._wheelbase * curve) / deg_to_rad(full_ff)
+	car.steer = clampf(lat - head_err * 2.5 + ff, -1.0, 1.0) \
 			if car.wheels_on_ground > 0 else 0.0
 	if extremist and car.wheels_on_ground > 0:
 		# 250-300 km/h: sterowanie botów (stałe wzmocnienia) zjeżdżało na
 		# barierę - model rowerowy z tłumieniem (PathSteer) i krzywizną toru.
-		var ahead_i := mini(_win_hint + 5, _window.size() - 1)
-		var f1: Vector3 = _window[ahead_i]["fwd"]
-		var span := maxf(float(_window[ahead_i]["dist"]) - dist, 1.0)
-		var curve := (best["fwd"] as Vector3).signed_angle_to(f1, car.global_basis.y) / span
 		car.steer = PathSteer.steer(car, offset - _tgt_off_s, head_err, curve)
 	car.throttle = 1.0 if kmh < target_kmh - 1.0 else (0.3 if kmh < target_kmh + 2.0 else 0.0)
 	if _aggr < 1.0 and rage > 0.05:

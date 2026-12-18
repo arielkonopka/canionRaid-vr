@@ -35,6 +35,14 @@ const HANDLED := [0, 1, 6, 7, 9, 10, 11, 12, 13, 14]
 const CURVE_R := [450.0, 350.0, 280.0, 220.0]
 const CURVE_TIGHTEN := 0.7
 const STRAIGHT_BEFORE := 1500.0
+## Łuk pułapki: kurs do MAX_YAW + tyle od startu (kierunek ze znaku), kąt
+## co najmniej CURVE_MIN_ANG, każda połowa (r i r_end) co najmniej
+## CURVE_MIN_LEN, między nimi przejściówka do CURVE_EASE_MID m (połowa
+## sumy krzywizn - bez skoku r -> r_end, przegląd PR #116).
+const CURVE_YAW_EXTRA := 20.0
+const CURVE_MIN_ANG := 10.0
+const CURVE_MIN_LEN := 10.0
+const CURVE_EASE_MID := 30.0
 const LIE_R := 180.0
 const LIE_TABLET := 120.0
 const DROP_GAP := [300.0, 200.0, 120.0, 60.0]
@@ -65,6 +73,9 @@ var _cache := {}
 ## Wąskie mosty (10) zachodzące skosem na odcinek k: k -> [pułapki] (bridge_w
 ## co klatkę bez alokacji - lanes_at, pozy aut).
 var _nb_k := {}
+## Pułapki skreślone przez generator (łuk się nie zmieścił przy
+## rzeczywistym kursie) - bez znaków i tablic (przegląd PR #116: "znak bez łuku").
+var _dropped := {}
 
 
 func _init(p_code: SegmentCode, p_structures: StructurePlan, p_sections: SectionPlan) -> void:
@@ -86,9 +97,37 @@ static func sign_dist(level: int) -> float:
 ## shoulder, taper (skos przed d i za end); 11 end, gust; 12 end, grip,
 ## kind; 13 end, taper_k, late_arrow, ghost_lines.
 func trap(k: int) -> Dictionary:
+	if _dropped.has(k):
+		return {}
 	if not _cache.has(k):
 		_cache[k] = _make(k)
 	return _cache[k]
+
+
+## Generator skreśla pułapkę k (łuk 0 / 14 nie mieści się przy kursie, jaki
+## trasa ma na prostej przed nim). Wołane na początku prostej
+## STRAIGHT_BEFORE - przed budową kawałka ze znakiem.
+func drop(k: int) -> void:
+	_dropped[k] = true
+
+
+## Kształt łuku pułapki 0 / 14 przy kursie `yaw` [rad] na jego początku:
+## {"ang", "l", "mid", "len"} albo {} (nie mieści się). Odcinki: wejście
+## EASE (połowa k1), l (k1), mid (średnia k1 i k2), l (k2), wyjście EASE
+## (połowa k2); druga połowa łuku (po długości) ciaśniej.
+static func curve_shape(tr: Dictionary, yaw := 0.0) -> Dictionary:
+	var dir := float(tr["dir"])
+	var ang := minf(deg_to_rad(float(tr["angle"])),
+			HighwayGenerator.MAX_YAW + deg_to_rad(CURVE_YAW_EXTRA) - dir * yaw)
+	var ks := 1.0 / float(tr["r"]) + 1.0 / float(tr["r_end"])
+	var half := ang / ks - HighwayGenerator.EASE * 0.5        # l + mid / 2
+	var mid := 0.0
+	if not is_equal_approx(float(tr["r"]), float(tr["r_end"])):
+		mid = clampf(2.0 * (half - CURVE_MIN_LEN), 0.0, CURVE_EASE_MID)
+	var l := half - mid * 0.5
+	if ang < deg_to_rad(CURVE_MIN_ANG) or l < CURVE_MIN_LEN:
+		return {}
+	return {"ang": ang, "l": l, "mid": mid, "len": 2.0 * l + mid + 2.0 * HighwayGenerator.EASE}
 
 
 func _structure_in(k: int, kind: int) -> Dictionary:
@@ -176,8 +215,14 @@ func _make(k: int) -> Dictionary:
 				tr["late_arrow"] = lvl >= 1
 				tr["ghost_lines"] = lvl >= 2
 		0, 14:
-			if _busy(base - STRAIGHT_BEFORE, base + 500.0):
+			if _busy(base - STRAIGHT_BEFORE, base + 500.0) or _plan_busy(base - STRAIGHT_BEFORE, base + 550.0):
 				return {}
+			# Łuk wcześniej niż prosta przed tym (+ długość łuku) - ten przepada.
+			for j in [1, 2]:
+				var pr := trap(k - j) if k >= j else {}
+				if not pr.is_empty() and int(pr["trap"]) in [0, 14] \
+						and float(pr["d"]) > base - STRAIGHT_BEFORE - 500.0:
+					return {}
 			var r: float = CURVE_R[lvl] if t == 0 else LIE_R
 			tr["d"] = base
 			tr["r"] = r
@@ -186,8 +231,16 @@ func _make(k: int) -> Dictionary:
 			tr["angle"] = 25.0 + 5.0 * float(v & 3)
 			if t == 14:
 				tr["tablet"] = LIE_TABLET
+			# Nie mieści się nawet przy kursie 0 (przegląd PR #116: znak bez
+			# łuku) - bez pułapki. Kurs na trasie sprawdza generator (drop).
+			if curve_shape(tr).is_empty():
+				return {}
 		12:
 			if _busy(base - 100.0, base + 200.0):
+				return {}
+			# Plama tuż za łukiem pułapki z odcinka wcześniej - przepada.
+			var pc := trap(k - 1) if k >= 1 else {}
+			if not pc.is_empty() and int(pc["trap"]) in [0, 14] and float(pc["d"]) + 500.0 > base - 100.0:
 				return {}
 			tr["d"] = base
 			tr["end"] = base + float(PATCH_LEN[lvl])
@@ -204,6 +257,19 @@ func _busy(d0: float, d1: float) -> bool:
 		if float(z["end"]) > d0 and float(z["start"]) < d1:
 			return true
 	return false
+
+
+## Plan trasy (bez niego - Python, testy): zmiana ograniczenia, stacja
+## i warsztat (ze znakiem zjazdu SERVICE_SIGN_DIST przed), skocznia
+## w [d0, d1]. Tam generator dzieli odcinki albo kładzie moduł przez
+## znacznik łuku.
+func _plan_busy(d0: float, d1: float) -> bool:
+	var p: HighwayPlan = structures.plan if structures else null
+	if p == null:
+		return false
+	var d1s := d1 + TrackGenerator.SERVICE_SIGN_DIST
+	return not (p.limit_changes(d0, d1).is_empty() and p.stations_between(d0, d1s).is_empty()
+			and p.workshops_between(d0, d1s).is_empty() and p.jumps_between(d0, d1).is_empty())
 
 
 ## Pułapki, których zapowiedź albo treść wypada w [d0, d1).

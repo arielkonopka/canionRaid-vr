@@ -27,6 +27,12 @@ HANDLED = (0, 1, 6, 7, 9, 10, 11, 12, 13, 14)   # 4a; 8 - 4b; 2-5 - 4c (węzły)
 CURVE_R = [450.0, 350.0, 280.0, 220.0]     # 0: łuk po prostej (zaciska się do 0,7 R)
 CURVE_TIGHTEN = 0.7
 STRAIGHT_BEFORE = 1500.0
+CURVE_YAW_EXTRA = 20.0                     # kurs do MAX_YAW + tyle [°]
+CURVE_MIN_ANG = 10.0
+CURVE_MIN_LEN = 10.0                       # każda połowa łuku (r, r_end) [m]
+CURVE_EASE_MID = 30.0                      # przejściówka r -> r_end (przegląd PR #116)
+MAX_YAW = math.radians(40.0)               # HighwayGenerator.MAX_YAW
+EASE = 60.0                                # HighwayGenerator.EASE
 LIE_R = 180.0                              # 14: łuk naprawdę
 LIE_TABLET = 120.0                         # 14: tabliczka mówi tyle km/h
 DROP_GAP = [300.0, 200.0, 120.0, 60.0]     # 1: od wylotu tunelu do skosu zwężenia
@@ -49,6 +55,21 @@ def sign_d(level):
     if level == 3 and SIGN_AT_3:
         return SIGN_LATE
     return SIGN_DIST[level]
+
+
+def curve_shape(tr, yaw=0.0):
+    """Kształt łuku 0/14 przy kursie yaw [rad]: dict(ang, l, mid, len) albo None.
+    Wejście EASE (k1/2), l (k1), mid (średnia), l (k2), wyjście EASE (k2/2)."""
+    ang = min(math.radians(tr["angle"]), MAX_YAW + math.radians(CURVE_YAW_EXTRA) - tr["dir"] * yaw)
+    ks = 1.0 / tr["r"] + 1.0 / tr["r_end"]
+    half = ang / ks - EASE * 0.5
+    mid = 0.0
+    if abs(tr["r"] - tr["r_end"]) > 1e-6:
+        mid = min(max(2.0 * (half - CURVE_MIN_LEN), 0.0), CURVE_EASE_MID)
+    l = half - mid * 0.5
+    if ang < math.radians(CURVE_MIN_ANG) or l < CURVE_MIN_LEN:
+        return None
+    return dict(ang=ang, l=l, mid=mid, len=2.0 * l + mid + 2.0 * EASE)
 
 
 class TrapPlan:
@@ -124,15 +145,26 @@ class TrapPlan:
                 tr.update(d=z["start"], end=z["end"], taper_k=WORKS_TAPER[lvl],
                           late_arrow=lvl >= 1, ghost_lines=lvl >= 2)
         elif t in (0, 14):
+            # (GDScript sprawdza tu też plan trasy - tu go nie ma.)
             if self._busy(base - STRAIGHT_BEFORE, base + 500.0):
                 return None
+            for j in (1, 2):
+                pr = self.trap(k - j) if k >= j else None
+                if pr and pr["trap"] in (0, 14) and pr["d"] > base - STRAIGHT_BEFORE - 500.0:
+                    return None
             r = CURVE_R[lvl] if t == 0 else LIE_R
             tr.update(d=base, r=r, r_end=r * CURVE_TIGHTEN if t == 0 else r,
                       dir=1 if var & 4 else -1, angle=25.0 + 5.0 * (var & 3))
             if t == 14:
                 tr["tablet"] = LIE_TABLET
+            # Nie mieści się nawet przy kursie 0 (przegląd PR #116) - bez pułapki.
+            if curve_shape(tr) is None:
+                return None
         elif t == 12:
             if self._busy(base - 100.0, base + 200.0):
+                return None
+            pc = self.trap(k - 1) if k >= 1 else None
+            if pc and pc["trap"] in (0, 14) and pc["d"] + 500.0 > base - 100.0:
                 return None
             tr.update(d=base, end=base + PATCH_LEN[lvl], grip=PATCH_GRIP[lvl], kind=PATCH_KIND[var & 3])
         return tr
@@ -238,6 +270,8 @@ def check(tp, km):
             errors.append("x")
         if tr["trap"] in (0, 14) and tp._busy(tr["d"] - STRAIGHT_BEFORE, tr["d"] + 500.0):
             errors.append("łuk bez prostej %s" % tr)
+        if tr["trap"] in (0, 14) and curve_shape(tr) is None:
+            errors.append("łuk się nie mieści %s" % tr)
     for it in tp.items(0.0, d1):
         if it["kind"] == "tree" and abs(it["x"]) < 4.0 + 0.7:
             errors.append("drzewo na jezdni %s" % it)
