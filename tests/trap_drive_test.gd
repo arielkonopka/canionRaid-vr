@@ -4,9 +4,10 @@ extends SceneTree
 ## geometrię, znaki i nawierzchnię w scenie.
 ##   godot --headless --xr-mode off -s res://tests/trap_drive_test.gd -- luk </dev/null
 ##   (z oknem i katalogiem: zrzuty)  ... -- luk /katalog
-## Rodzaje: luk (0, trasa 18), plama (12, trasa 74).
+## Rodzaje: luk (0, trasa 18), plama (12, trasa 74), zw_tunel (1),
+## roboty (13), drzewa (9).
 
-const KINDS := {"luk": [18, 0], "plama": [74, 12]}
+const KINDS := {"luk": [18, 0], "plama": [74, 12], "zw_tunel": [35, 1], "roboty": [78, 13], "drzewa": [123, 9]}
 
 var main
 var kind := "luk"
@@ -31,6 +32,15 @@ var u3s := {}
 var patch_samples := 0
 var patch_ok := 0
 var patch_body := false
+# zw_tunel / roboty
+var sz := {}
+var arrow_d := NAN
+var ghost_ok := false
+# drzewa
+var tree_n := 0
+var trunks := false
+var rail_hits := 0
+var rail_probes := 0
 
 
 func _initialize() -> void:
@@ -124,6 +134,45 @@ func _physics_process(_delta: float) -> bool:
 		if p > d1 + 100.0 and pending == "":
 			_scan_items(d0)
 			return _end()
+	if kind == "zw_tunel" or kind == "roboty":
+		var at_d := float(tr["drop_start"]) + 5.0 if kind == "zw_tunel" else d0 + 5.0
+		if sz.is_empty() and p > at_d - 300.0:
+			sz = main.track.sections.zone_at(at_d)
+		if kind == "roboty" and not sz.is_empty() and p > d0 and p < d0 + float(sz["t_in"]) - 5.0:
+			var c: Color = main.track.sections.road_color(p)
+			ghost_ok = ghost_ok or (c.r > 0.0 and c.r < 0.5)
+		if p > at_d + 400.0 and pending == "":
+			_scan_items(d0)
+			for dd in [d0 - 100.0, d0, d0 + 100.0]:
+				var ch = main.track._chunk_for(dd)
+				if ch == null:
+					continue
+				for n in ch.get_children():
+					if String(n.name).contains("Arrow") and n is Node3D:
+						var lo: Dictionary = main.track.lateral_offset((n as Node3D).global_position)
+						if lo.has("sample"):
+							arrow_d = float(lo["sample"]["dist"])
+			return _end()
+	if kind == "drzewa":
+		if p > d0 + 50.0 and p < d1 - 50.0:
+			if tree_n == 0:
+				for n in main.track._chunk_for(p).get_children():
+					if String(n.name).contains("TreeAlley"):
+						tree_n = (n as MultiMeshInstance3D).multimesh.instance_count
+					if String(n.name).contains("TreeTrunks"):
+						trunks = true
+			# Promień w prawo od jezdni na 0,6 m: barierki tu nie ma.
+			var rx: Transform3D = main.track.transform_at_distance(p + 10.0)
+			var rr := (rx.basis.x * Vector3(1, 0, 1)).normalized()
+			var hw := float(main.track.sample_at(p + 10.0)["width"]) * 0.5
+			var q := PhysicsRayQueryParameters3D.create(rx.origin + rr * (hw - 0.5) + Vector3.UP * 0.7, rx.origin + rr * (hw + 1.2) + Vector3.UP * 0.7)
+			q.exclude = [main.car.get_rid()]
+			rail_probes += 1
+			var h: Dictionary = main.car.get_world_3d().direct_space_state.intersect_ray(q)
+			if not h.is_empty() and String((h["collider"] as Node).name).contains("HighwayBarriers"):
+				rail_hits += 1
+		if p > d1 + 50.0 and pending == "":
+			return _end()
 	# Zrzuty.
 	if out_dir != "":
 		if cam == null:
@@ -181,5 +230,23 @@ func _end() -> bool:
 			var sd2 := TrapPlan.sign_dist(int(tr["level"]))
 			_check(signs.has("slippery") and absf(float(signs["slippery"]) - (float(tr["d"]) - sd2)) < 5.0,
 					"znak A-15 %.0f m przed plamą (%s)" % [sd2, str(signs)])
+		var sd3 := TrapPlan.sign_dist(int(tr["level"]))
+		var d0 := float(tr["d"])
+		if kind == "zw_tunel":
+			var ds := float(tr["drop_start"])
+			_check(not sz.is_empty() and int(sz["section"]) == 7 and absf(float(sz["start"]) - ds) < 1.0,
+					"zwężenie zaczyna skos %.0f m za wylotem (strefa %s)" % [ds - float(tr["d"]), str(sz.get("start", "-"))])
+			_check(signs.has("A-12") and absf(float(signs["A-12"]) - (ds - sd3)) < 5.0,
+					"znak A-12 %.0f m przed skosem, nie 400 m (%s)" % [sd3, str(signs)])
+		if kind == "roboty":
+			var want_t := SectionPlan.taper_len(SectionPlan.LANE_W, 80.0) * float(tr["taper_k"])
+			_check(not sz.is_empty() and absf(float(sz["t_in"]) - want_t) < 1.0, "skos robót x%.2f (%.0f m)" % [tr["taper_k"], want_t])
+			if bool(tr["late_arrow"]):
+				_check(not is_nan(arrow_d) and arrow_d > d0, "tablica ze strzałką na skosie (%.0f m za początkiem)" % (arrow_d - d0))
+			if bool(tr["ghost_lines"]):
+				_check(ghost_ok, "stare białe linie na skosie")
+		if kind == "drzewa":
+			_check(tree_n > 0 and trunks, "aleja drzew z pniami z kolizją (%d drzew w kawałku)" % tree_n)
+			_check(rail_probes > 0 and rail_hits == 0, "bez barierki po prawej w alei (%d z %d)" % [rail_hits, rail_probes])
 	print("trap_drive_test: ", "OK (0 błędów)" if fails == 0 else "BŁĄD (%d błędów)" % fails)
 	return true

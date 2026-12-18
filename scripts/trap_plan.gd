@@ -11,8 +11,9 @@ class_name TrapPlan
 ## POZIOM (trap_level 0-3, z SegmentCode: do km 30 najwyżej 1, do km 100
 ## najwyżej 2, w build/fade najwyżej 1) to dwie rzeczy naraz:
 ##   - zapowiedź: znak SIGN_DIST[poziom] m przed pułapką (300 / 150 / 60 m),
-##     na poziomie 3 bez znaku (SIGN_AT_3 = false) - zostaje naturalna
-##     zapowiedź, która jest ZAWSZE (rękaw wiatru, widoczny szczyt i światła
+##     na poziomie 3 też znak, ale późno - SIGN_LATE 60 m (SIGN_AT_3 = true,
+##     decyzja użytkownika 2026-11-17: "zawsze znak, najwyżej późno");
+##     do tego naturalna zapowiedź, która jest ZAWSZE (rękaw wiatru, widoczny szczyt i światła
 ##     awaryjne, ciemna plama, pachołki, belka z wysokością);
 ##   - siła: tabele niżej (promień łuku, odstęp drzew, podmuch...).
 ##
@@ -27,7 +28,7 @@ const SEG_LEN := SegmentCode.SEG_LEN
 const WIDTH := HighwayGenerator.WIDTH
 const SIGN_DIST := [300.0, 150.0, 60.0, -1.0]
 ## true = na poziomie 3 znak późno (SIGN_LATE) zamiast braku znaku.
-const SIGN_AT_3 := false
+const SIGN_AT_3 := true
 const SIGN_LATE := 60.0
 const HANDLED := [0, 1, 6, 7, 9, 10, 11, 12, 13, 14]
 
@@ -109,8 +110,10 @@ func _make(k: int) -> Dictionary:
 			tr["glare"] = true
 		6:
 			var z := {}
-			for c in structures.zones(float(k - 1) * SEG_LEN, float(k + 1) * SEG_LEN):
-				if int(c["structure"]) == 4 and float(c["end"]) >= float(k - 1) * SEG_LEN \
+			# Tylko podjazd kończący się w odcinku k (przegląd PR #114: okno
+			# k-1..k+1 dawało dwa korki w jednym miejscu z sąsiednich odcinków).
+			for c in structures.zones(float(k) * SEG_LEN, float(k + 1) * SEG_LEN):
+				if int(c["structure"]) == 4 and float(c["end"]) >= float(k) * SEG_LEN \
 						and float(c["end"]) < float(k + 1) * SEG_LEN:
 					z = c
 			if z.is_empty():
@@ -191,7 +194,12 @@ func traps(d0: float, d1: float) -> Array:
 	var out := []
 	for k in range(maxi(int(floor(d0 / SEG_LEN)) - 2, 0), int(floor(d1 / SEG_LEN)) + 2):
 		var tr := trap(k)
-		if not tr.is_empty() and float(tr.get("end", tr["d"])) >= d0 - 400.0 and float(tr["d"]) - 400.0 < d1:
+		# Najdalszy punkt pułapki (przegląd PR #114: światła korka i skos
+		# zwężenia leżą za "d" / "end").
+		if tr.is_empty():
+			continue
+		var far := maxf(float(tr.get("end", tr["d"])), maxf(float(tr.get("queue_start", 0.0)), float(tr.get("drop_start", 0.0))))
+		if far >= d0 - 400.0 and float(tr["d"]) - 400.0 < d1:
 			out.append(tr)
 	return out
 
