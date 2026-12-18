@@ -2683,6 +2683,15 @@ Kolejność to kolejność próśb użytkownika; zapytaj, od czego zacząć.
 (sekcja 9). Zgłoszenia z gogli do zbadania przy następnym podłączeniu:
 czarne kostki w tunelu, błyski na horyzoncie (logcat, zrzut z gogli;
 teren na stałej siatce 50 m może je usunąć - sprawdzić i wpisać).
+**Prośba użytkownika 2026-12-18: dokończyć pułapki** ("przeszkadzajki
+wzorowane na najgorszych rozwiązaniach infrastruktury drogowej"). Plan:
+4a - 6 korek za szczytem, 7 niski wiadukt (na wysokie auta botów),
+10 wąski most, 11 boczny wiatr (siła), uwagi z `pr116-scalony` + olśnienie
+(1) + przejazd 140 km/h; każda w osobnej gałęzi, przegląd, scalenie,
+pełne testy. 4b (8 przejazd kolejowy) i 4c (2-5 węzły) - najpierw
+rozpoznanie w outbox dla chmury (brak specyfikacji), z propozycjami
+kolejnych "przeszkadzajek". Workflow z tym planem przerwany przed
+startem (restart laptopa) - zacząć od nowa.
 **Nowe zlecenia z chmury (2026-11-17 - 2026-12-01, przyjęte 2026-12-18,
 jeszcze nie zrobione)**: inbox `zla-jezdnia-decyzja` (bariera między
 jezdniami znika na jakiś czas, gdy gracz jest na złej jezdni; dystans nie
