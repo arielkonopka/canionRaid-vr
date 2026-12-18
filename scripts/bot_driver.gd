@@ -357,7 +357,17 @@ func _drive_step(delta: float) -> void:
 	var ahead_i := mini(_win_hint + 5, _window.size() - 1)
 	var f1: Vector3 = _window[ahead_i]["fwd"]
 	var span := maxf(float(_window[ahead_i]["dist"]) - dist, 1.0)
-	var curve := (best["fwd"] as Vector3).signed_angle_to(f1, car.global_basis.y) / span
+	# Kąt w poziomie (rzut na płaszczyznę prostopadłą do "góry" auta):
+	# signed_angle_to daje pełny kąt 3D, a z osi tylko znak - na grzbiecie,
+	# w dołku i na krawędzi rampy pochylenie dawało impulsy skrętu
+	# o losowym znaku (przegląd PR #116).
+	var up := car.global_basis.y
+	var a0 := best["fwd"] as Vector3
+	a0 -= up * a0.dot(up)
+	var a1 := f1 - up * f1.dot(up)
+	var curve := 0.0
+	if a0.length_squared() > 1e-4 and a1.length_squared() > 1e-4:
+		curve = a0.signed_angle_to(a1, up) / span
 	# Krzywizna toru wprost (kąt kinematyczny L/R): bez niej łuk trzymał
 	# tylko błąd kursu i położenia - na łuku pułapki R 245 przy 133 km/h bot
 	# odjeżdżał 2,9 m na zewnątrz, aż na krawędź (trap_drive_test -- luk).

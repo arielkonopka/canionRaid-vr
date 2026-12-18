@@ -99,6 +99,13 @@ static func sign_dist(level: int) -> float:
 func trap(k: int) -> Dictionary:
 	if _dropped.has(k):
 		return {}
+	return _raw(k)
+
+
+## Pułapka k bez skreśleń generatora - do reguł sąsiedztwa w _make, żeby
+## plan nie zależał od tego, czy sąsiad został już skreślony (kolejność
+## budowy kawałków, cache); jak w tools/trap_plan_sim.py.
+func _raw(k: int) -> Dictionary:
 	if not _cache.has(k):
 		_cache[k] = _make(k)
 	return _cache[k]
@@ -219,7 +226,7 @@ func _make(k: int) -> Dictionary:
 				return {}
 			# Łuk wcześniej niż prosta przed tym (+ długość łuku) - ten przepada.
 			for j in [1, 2]:
-				var pr := trap(k - j) if k >= j else {}
+				var pr := _raw(k - j) if k >= j else {}
 				if not pr.is_empty() and int(pr["trap"]) in [0, 14] \
 						and float(pr["d"]) > base - STRAIGHT_BEFORE - 500.0:
 					return {}
@@ -239,7 +246,7 @@ func _make(k: int) -> Dictionary:
 			if _busy(base - 100.0, base + 200.0):
 				return {}
 			# Plama tuż za łukiem pułapki z odcinka wcześniej - przepada.
-			var pc := trap(k - 1) if k >= 1 else {}
+			var pc := _raw(k - 1) if k >= 1 else {}
 			if not pc.is_empty() and int(pc["trap"]) in [0, 14] and float(pc["d"]) + 500.0 > base - 100.0:
 				return {}
 			tr["d"] = base

@@ -177,15 +177,19 @@ func _next_mark(d: float) -> Dictionary:
 
 func _module(out: Array, state: Dictionary, meta: Dictionary) -> void:
 	var d: float = state["dist"]
-	# Prosta przed łukiem pułapki: kurs do łuku już się nie zmieni. Łuk się
-	# nie mieści -> pułapka skreślona, zanim powstanie kawałek ze znakiem
-	# (przegląd PR #116: "znak bez łuku"), dalej zwykła trasa.
+	# Prosta przed łukiem pułapki: kurs do łuku już się nie zmieni, znaczniki
+	# za nim też są znane. Łuk się nie mieści (kąt przy tym kursie albo
+	# miejsce do następnego znacznika za td) -> pułapka skreślona, zanim
+	# powstanie kawałek ze znakiem i tablicami U-3 (przegląd PR #116: "znak
+	# bez łuku"), dalej zwykła trasa. Skreślenie zależy tylko od trasy do
+	# tego miejsca, a ta od ziarna - ta sama kolejność przy każdym przejeździe;
+	# plan sąsiednich pułapek go nie widzi (TrapPlan._raw).
 	if traps:
 		for tr in traps.traps(d - 1.0, d + TrapPlan.STRAIGHT_BEFORE + 10.0):
 			var td := float(tr["d"])
 			if (int(tr["trap"]) == 0 or int(tr["trap"]) == 14) and td > d + 0.5 \
 					and td - d <= TrapPlan.STRAIGHT_BEFORE + 10.0 \
-					and TrapPlan.curve_shape(tr, float(state.get("yaw", 0.0))).is_empty():
+					and not _trap_fits(tr, float(state.get("yaw", 0.0))):
 				traps.drop(int(tr["k"]))
 	var mark := _next_mark(d)
 	var room: float = float(mark["dist"]) - d
@@ -241,7 +245,10 @@ func _module(out: Array, state: Dictionary, meta: Dictionary) -> void:
 			if absf(td - d) < 0.5:
 				if _trap_curve(out, state, meta, room, tr):
 					return
-				traps.drop(int(tr["k"]))       # awaryjnie; zwykle skreślony wcześniej
+				# Awaryjnie (nie powinno się zdarzyć: _trap_fits na początku
+				# prostej liczy to samo); znak mógł już stanąć.
+				push_warning("pułapka %d: łuk nie zmieścił się w td" % int(tr["k"]))
+				traps.drop(int(tr["k"]))
 			elif td > d and td - d <= TrapPlan.STRAIGHT_BEFORE + 10.0:
 				_seg(out, state, room, 0.0, 0.0, meta)
 				return
@@ -300,6 +307,17 @@ func _curve(out: Array, state: Dictionary, meta: Dictionary, room: float, in_cit
 	_seg(out, state, arc_core, k, bank, {})
 	_seg(out, state, EASE, k * 0.5, 0.0, {})
 	_seg(out, state, EASE, 0.0, 0.0, {})
+
+
+## Czy łuk pułapki 0 / 14 zmieści się w td przy kursie `yaw` (stałym na
+## prostej przed nim): kształt i miejsce do następnego znacznika - to samo,
+## co sprawdza _trap_curve.
+func _trap_fits(tr: Dictionary, yaw: float) -> bool:
+	var sh := TrapPlan.curve_shape(tr, yaw)
+	if sh.is_empty():
+		return false
+	var td := float(tr["d"])
+	return float(sh["len"]) <= float(_next_mark(td)["dist"]) - td
 
 
 ## Łuk pułapki (TrapPlan 0 / 14): promień r, w drugiej połowie r_end

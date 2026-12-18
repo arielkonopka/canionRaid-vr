@@ -12,12 +12,13 @@ extends SceneTree
 ## wiatr (11, trasa 159: estakada 54,2 km, poziom 2), luk140 (0 poziom 3,
 ## trasa 997 od km 98: drugi przejazd ze spec - fizycznie 140 km/h przez łuk,
 ## auto ma wypaść albo się ślizgać; trasa startuje od START, bo poziom 3 jest
-## za km 100).
+## za km 100), luk3 (ten sam łuk poziomu 3 sprawdzany jak luk: kształt, znaki
+## i bot przy limicie na R r_end - punkt 4 przeglądu PR #116).
 
 const KINDS := {"luk": [18, 0], "plama": [74, 12], "zw_tunel": [35, 1], "roboty": [78, 13], "drzewa": [123, 9],
 		"korek": [288, 6], "wiadukt_niski": [109, 7], "most_waski": [258, 10], "wiatr": [159, 11],
-		"luk140": [997, 0]}
-const START := {"luk140": 98000.0}
+		"luk140": [997, 0], "luk3": [997, 0]}
+const START := {"luk140": 98000.0, "luk3": 98000.0}
 
 var main
 var kind := "luk"
@@ -169,7 +170,7 @@ func _physics_process(_delta: float) -> bool:
 		main.car._settle_t = 0.0
 		main._last_safe_dist = st0 + 300.0
 		for t in main.track.traps.traps(st0 + 2000.0, st0 + 60000.0):
-			if int(t["trap"]) == int(KINDS[kind][1]) and (kind != "luk140" or int(t["level"]) == 3):
+			if int(t["trap"]) == int(KINDS[kind][1]) and (not START.has(kind) or int(t["level"]) == 3):
 				tr = t
 				break
 		if tr.is_empty():
@@ -231,7 +232,7 @@ func _physics_process(_delta: float) -> bool:
 		if main.race_state == main.Race.EXPLODING:
 			lives_lost += 1
 		main._grace_t = 0.0
-	if kind == "luk":
+	if kind == "luk" or kind == "luk3":
 		var y: float = main.track.transform_at_distance(p).basis.get_euler().y
 		if p > d0 - TrapPlan.STRAIGHT_BEFORE + 50.0 and p < d0 - 5.0:
 			var y2: float = main.track.transform_at_distance(p + 5.0).basis.get_euler().y
@@ -792,7 +793,7 @@ func _end() -> bool:
 				"140 km/h na łuku poziomu 3: auto wypada z pasa albo się ślizga (dowód, że pułapka działa)")
 	elif not tr.is_empty():
 		_check(lives_lost == 0, "przejazd przez pułapkę bez utraty życia")
-		if kind == "luk":
+		if kind == "luk" or kind == "luk3":
 			_check(straight_dev < 1e-3, "prosta %.0f m przed łukiem (maks. krzywizna %.5f 1/m)" % [TrapPlan.STRAIGHT_BEFORE, straight_dev])
 			var turn := absf(rad_to_deg(angle_difference(yaw_in, yaw_out)))
 			_check(turn > 15.0, "łuk skręca (%.1f°, plan %.0f°)" % [turn, tr["angle"]])
