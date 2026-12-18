@@ -60,7 +60,9 @@ var code: SegmentCode
 var structures: StructurePlan
 var sections: SectionPlan
 var _cache := {}
-var _nb_last := {}
+## Wąskie mosty (10) zachodzące skosem na odcinek k: k -> [pułapki] (bridge_w
+## co klatkę bez alokacji - lanes_at, pozy aut).
+var _nb_k := {}
 
 
 func _init(p_code: SegmentCode, p_structures: StructurePlan, p_sections: SectionPlan) -> void:
@@ -212,7 +214,9 @@ func traps(d0: float, d1: float) -> Array:
 		if tr.is_empty():
 			continue
 		var far := maxf(float(tr.get("end", tr["d"])), maxf(float(tr.get("queue_start", 0.0)), float(tr.get("drop_start", 0.0))))
-		if far >= d0 - 400.0 and float(tr["d"]) - 400.0 < d1:
+		# Najbliższy: skos wąskiego mostu (10) przed "d", znak przed skosem.
+		var near := float(tr["d"]) - float(tr.get("taper", 0.0))
+		if far >= d0 - 400.0 and near - 400.0 < d1:
 			out.append(tr)
 	return out
 
@@ -251,7 +255,8 @@ func _items(tr: Dictionary) -> Array:
 		out.append({"d": d - float(SIGN_DIST[0]), "x": right, "kind": "tablet_%d" % int(tr["tablet"])})
 		return out
 	if sign != "" and sd >= 0.0:
-		var at := float(tr["drop_start"]) if t == 1 else float(tr.get("queue_end", d))
+		# Przed skosem zwężenia (1, 10), nie przed samym zwężeniem.
+		var at := float(tr["drop_start"]) if t == 1 else float(tr.get("queue_end", d)) - float(tr.get("taper", 0.0))
 		out.append({"d": at - sd, "x": right, "kind": sign})
 	match t:
 		7:
@@ -288,20 +293,25 @@ func surface_at(d: float) -> Dictionary:
 
 ## Szerokość jezdni na wąskim moście (pułapka 10) w miejscu d albo NAN:
 ## na pomoście 2 x lane_w (bez poboczy), na skosie (taper przed i za)
-## liniowo od WIDTH. Rozkład pasów z szerokości - HighwayGenerator.lane_center.
+## smoothstep od WIDTH - jak StuntTrack wewnątrz odcinka (generator dzieli
+## w punktach skosu). Rozkład pasów z szerokości - HighwayGenerator.lane_center.
 func bridge_w(d: float) -> float:
-	var tr := _nb_last
-	if tr.is_empty() or d < float(tr["d"]) - float(tr["taper"]) or d >= float(tr["end"]) + float(tr["taper"]):
-		tr = {}
-		for t in traps(d, d + 0.001):
-			if int(t["trap"]) == 10 and d >= float(t["d"]) - float(t["taper"]) and d < float(t["end"]) + float(t["taper"]):
-				tr = t
-		if tr.is_empty():
-			return NAN
-		_nb_last = tr
-	var tp := float(tr["taper"])
-	var f := clampf(minf((d - float(tr["d"]) + tp) / tp, (float(tr["end"]) + tp - d) / tp), 0.0, 1.0)
-	return WIDTH - (WIDTH - 2.0 * float(tr["lane_w"])) * f
+	var k := int(floor(d / SEG_LEN))
+	if not _nb_k.has(k):
+		var lst := []
+		for t in traps(k * SEG_LEN, (k + 1) * SEG_LEN):
+			if int(t["trap"]) == 10 and float(t["d"]) - float(t["taper"]) < (k + 1) * SEG_LEN \
+					and float(t["end"]) + float(t["taper"]) > k * SEG_LEN:
+				lst.append(t)
+		_nb_k[k] = lst
+	for tr in _nb_k[k]:
+		var tp := float(tr["taper"])
+		var a := float(tr["d"]) - tp
+		var b := float(tr["end"]) + tp
+		if d >= a and d < b:
+			var f := smoothstep(0.0, 1.0, minf((d - a) / tp, (b - d) / tp))
+			return WIDTH - (WIDTH - 2.0 * float(tr["lane_w"])) * f
+	return NAN
 
 
 ## Wiatr boczny [m/s, + w prawo względem kierunku jazdy] na estakadzie

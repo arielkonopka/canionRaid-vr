@@ -55,6 +55,11 @@ func _python_twin() -> void:
 	# przekroju.
 	if tp.items(0.0, 150000.0).size() != 318:
 		_fail("elementów do 150 km: %d, Python 318" % tp.items(0.0, 150000.0).size())
+	# Znak wąskiego mostu k 51 przed skosem (184,9 m), nie przed pomostem;
+	# zapytanie o sam odcinek ze znakiem też go zwraca (traps: skos w "near").
+	var ns := tp.items(61000.0, 61100.0)
+	if ns.size() != 1 or String(ns[0]["kind"]) != "A-12c" or absf(float(ns[0]["d"]) - 61065.1025) > 0.01:
+		_fail("znak A-12c k 51: %s, Python 61065.1025" % [ns])
 	if absf(tp.gust(59350.0, 3.0) - (-1.89213)) > 0.001:
 		_fail("poryw k 49: %f, Python -1.89213" % tp.gust(59350.0, 3.0))
 	var s := tp.surface_at(13955.0)
@@ -93,6 +98,15 @@ func _invariants(tp: TrapPlan, d1: float, label: String) -> void:
 			for z in tp.sections.zones(float(tr["d"]) - tp_l, float(tr["end"]) + tp_l):
 				if float(z["end"]) > float(tr["d"]) - tp_l and float(z["start"]) < float(tr["end"]) + tp_l:
 					_fail("%s: wąski most w strefie przekroju %s" % [label, tr])
+			# Zapowiedź przed skosem: jezdnia nie zwęża się przed znakiem.
+			var sd_ok := false
+			for it in tp._items(tr):
+				if String(it["kind"]) == "A-12c" and float(it["d"]) < float(tr["d"]) - tp_l:
+					sd_ok = true
+			if not sd_ok or not is_nan(tp.bridge_w(float(tr["d"]) - tp_l - 0.01)) \
+					or absf(tp.bridge_w(float(tr["d"]) - tp_l * 0.75)
+					- (TrapPlan.WIDTH - (TrapPlan.WIDTH - 2.0 * float(tr["lane_w"])) * 0.15625)) > 0.001:
+				_fail("%s: znak A-12c nie przed skosem albo skos nie smoothstep (1/4: 0,15625) %s" % [label, tr])
 		if t == 14:
 			if not lies.is_empty() and k - lies[lies.size() - 1] < SegmentCode.LIE_GAP:
 				_fail("%s: znak kłamie za często %d" % [label, k])

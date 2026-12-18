@@ -820,8 +820,9 @@ func _extremist_step(delta: float, best: Dictionary, right: Vector3) -> Dictiona
 		var lanes := [{"gap": INF, "v": 0.0}, {"gap": INF, "v": 0.0}]
 		var shoulder := {"gap": INF, "v": 0.0}
 		var others: Array = [main.car] + main._bots
-		var mid: float = (main.hwy_lane_off(0) + main.hwy_lane_off(1)) * 0.5
-		var sh_edge: float = main.hwy_lane_off(0) + HighwayGenerator.LANE_W * 0.5
+		var x0: float = main.hwy_lane_bridge(0, dist)
+		var mid: float = (x0 + main.hwy_lane_bridge(1, dist)) * 0.5
+		var sh_edge: float = x0 + HighwayGenerator.LANE_W * 0.5
 		for o in others:
 			if o == car or not is_instance_valid(o):
 				continue
@@ -942,6 +943,10 @@ func _low_stop_d() -> float:
 
 ## Oś pobocza (pas awaryjny po prawej) - ostateczność ekstremisty.
 func _x_shoulder_off() -> float:
+	# Wąski most (10) i jego skos: pobocza brak - prawy pas, nie balustrada.
+	var x0: float = main.hwy_lane_bridge(0, dist)
+	if x0 != main.hwy_lane_off(0):
+		return x0
 	return main.hwy_lane_off(0) + (HighwayGenerator.LANE_W + HighwayGenerator.SHOULDER_R) * 0.5
 
 

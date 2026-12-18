@@ -1393,7 +1393,7 @@ func _update_extremist() -> void:
 func _spawn_extremist() -> void:
 	var d := _last_safe_dist - _bot_rng.randf_range(350.0, 500.0)
 	var xf: Transform3D = track.transform_at_distance(d)
-	if not _can_vanish(xf.origin + xf.basis.x * hwy_lane_off(1)):
+	if not _can_vanish(xf.origin + xf.basis.x * hwy_lane_bridge(1, d)):
 		return
 	var n := _bots.size()
 	_spawn_bot(d, 1, 200.0)
@@ -1690,6 +1690,15 @@ func rage_partner(me: StuntCar) -> StuntCar:
 ## Oś pasu naszej jezdni na autostradzie [m od osi jezdni]: 0 prawy, 1 lewy.
 func hwy_lane_off(lane: int) -> float:
 	return HighwayGenerator.lane_center(lane)
+
+
+## Jak hwy_lane_off, ale na wąskim moście (pułapka 10) i jego skosie pas
+## węższej jezdni (balustrada tuż przy pasie). Strefy przekrojów - hwy_lane_at.
+func hwy_lane_bridge(lane: int, d: float) -> float:
+	if not (_endless and track.autostrada and track.traps):
+		return hwy_lane_off(lane)
+	var w: float = track.traps.bridge_w(d)
+	return hwy_lane_off(lane) if is_nan(w) else HighwayGenerator.lane_center(lane, false, w)
 
 
 ## Oś pasu `lane` w miejscu d z przekrojem (SectionPlan, etap 2): pasy
@@ -2784,7 +2793,7 @@ func _safe_pose(d: float) -> Transform3D:
 		var w: float = smp["width"] if not smp.is_empty() else 9.0
 		var lane := StuntTrack.lane_width(w)
 		if _endless and track.autostrada:
-			lane = hwy_lane_off(0)          # prawy pas autostrady, nie pas awaryjny
+			lane = hwy_lane_bridge(0, dd)   # prawy pas autostrady, nie pas awaryjny
 		xf.origin += xf.basis.x * lane + xf.basis.y * 0.9
 		# Bryła auta 0,25-1,65 m nad jezdnią - jezdnia sama się nie liczy.
 		q.transform = Transform3D(xf.basis, xf.origin + xf.basis.y * 0.25)
@@ -3649,7 +3658,7 @@ func _update_oncoming(delta: float) -> void:
 				# ostatniej osi, nie staje na pasie (przegląd 516a1bb).
 				c.global_position += -c.global_basis.z * o.v * delta
 			continue
-		c.global_transform = _wrong_way_pose(rail[0], c.wheel_radius) if o.wrong_way \
+		c.global_transform = _wrong_way_pose(rail[0], c.wheel_radius, NAN, d2) if o.wrong_way \
 				else _oncoming_pose(rail[0], rail[1], o.lane, c.wheel_radius)
 		# Roboty (etap 2b): przejazd przez pas rozdziału na nasz lewy pas.
 		if not o.wrong_way and track.sections:
@@ -3912,7 +3921,7 @@ func _update_traffic(delta: float) -> void:
 			pos = _oncoming_xf(d, float(lane)).origin
 		else:
 			var xf: Transform3D = track.transform_at_distance(d)
-			pos = xf.origin + xf.basis.x * hwy_lane_off(lane)
+			pos = xf.origin + xf.basis.x * hwy_lane_bridge(lane, d)
 		if TrafficZone.visible(head, hf, cf, pos):
 			continue                       # spróbuje przy następnym kroku
 		# Korek za szczytem (pułapka 6): nie w korku i nie tuż przed nim.
@@ -3982,11 +3991,14 @@ func _oncoming_xf(d: float, lane: float, wheel_r := 0.33) -> Transform3D:
 			14.8 if smp.is_empty() else float(smp["width"]), lane, wheel_r)
 
 
-## Kierowca pod prąd: nasza jezdnia, lewy pas, przodem do gracza.
-func _wrong_way_pose(xf: Transform3D, wheel_r: float, x := NAN) -> Transform3D:
+## Kierowca pod prąd: nasza jezdnia, lewy pas, przodem do gracza. d - miejsce
+## na trasie (wąski most: węższy pas, nie w balustradzie); x - jawna oś.
+func _wrong_way_pose(xf: Transform3D, wheel_r: float, x := NAN, d := NAN) -> Transform3D:
 	var p := _oncoming_pose(xf, 14.8, 0.0, wheel_r)
 	var b := xf.basis.rotated(xf.basis.y, PI)
-	var o := xf.origin + xf.basis.x * (hwy_lane_off(1) if is_nan(x) else x)
+	if is_nan(x):
+		x = hwy_lane_off(1) if is_nan(d) else hwy_lane_bridge(1, d)
+	var o := xf.origin + xf.basis.x * x
 	# Wysokość jak auta z naprzeciwka (koła na jezdni): z ich pozy.
 	return Transform3D(b, o + xf.basis.y * (p.origin - xf.origin).dot(xf.basis.y))
 

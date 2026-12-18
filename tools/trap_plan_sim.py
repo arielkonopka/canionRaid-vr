@@ -154,7 +154,9 @@ class TrapPlan:
                 continue
             # Najdalszy punkt pułapki (przegląd PR #114).
             far = max(tr.get("end", tr["d"]), tr.get("queue_start", 0.0), tr.get("drop_start", 0.0))
-            if far >= d0 - 400.0 and tr["d"] - 400.0 < d1:
+            # Najbliższy: skos wąskiego mostu (10) przed "d", znak przed skosem.
+            near = tr["d"] - tr.get("taper", 0.0)
+            if far >= d0 - 400.0 and near - 400.0 < d1:
                 out.append(tr)
         return out
 
@@ -178,7 +180,8 @@ class TrapPlan:
             out.append(dict(d=d - SIGN_DIST[0], x=right, kind="tablet_%d" % int(tr["tablet"])))
             return out
         if sign and sd is not None:
-            at = tr["drop_start"] if t == 1 else (tr.get("queue_end", d))
+            # Przed skosem zwężenia (1, 10), nie przed samym zwężeniem.
+            at = tr["drop_start"] if t == 1 else (tr.get("queue_end", d) - tr.get("taper", 0.0))
             out.append(dict(d=at - sd, x=right, kind=sign))
         if t == 7:
             out.append(dict(d=d, x=0.0, kind="clearance_bar"))   # belka z wysokością na pomoście
@@ -254,6 +257,13 @@ def check(tp, km):
             errors.append("znak na poziomie 3 %s" % tr)
         if SIGN_AT_3 and tr["trap"] not in (9, 13) and not signs:
             errors.append("poziom 3 bez znaku %s" % tr)
+    for tr in trs:
+        if tr["trap"] != 10:
+            continue
+        # Wąski most: znak przed skosem zwężenia (zapowiedź przed pułapką).
+        signs = [i for i in tp._items(tr) if i["kind"] == "A-12c"]
+        if not signs or signs[0]["d"] >= tr["d"] - tr["taper"]:
+            errors.append("znak A-12c nie przed skosem %s" % tr)
     lies = [tr["k"] for tr in trs if tr["trap"] == 14]
     for a, b in zip(lies, lies[1:]):
         if b - a < 33:

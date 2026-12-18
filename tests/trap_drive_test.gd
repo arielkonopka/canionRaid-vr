@@ -80,6 +80,10 @@ var rail_far := 0.0
 var rail_miss := 0
 var bot_n := 0
 var bot_close := 0
+var ww_n := 0
+var ww_dev := 0.0
+var ww_room := INF
+var onc_room := INF
 
 
 func _initialize() -> void:
@@ -268,10 +272,28 @@ func _physics_process(_delta: float) -> bool:
 			return _end()
 	if kind == "most_waski":
 		var lw := float(tr["lane_w"])
-		# Znaki zaraz za początkiem mostu (kawałek ze skosem zostaje w pamięci
-		# tylko jeden za bieżącym).
-		if signs.is_empty() and p > d0:
+		var tpl := float(tr["taper"])
+		# Znak przed skosem: skan zaraz za początkiem skosu (kawałek ze
+		# znakiem zostaje w pamięci tylko jeden za bieżącym).
+		if signs.is_empty() and p > d0 - tpl + 5.0:
 			_scan_items(d0)
+		# Auto pod prąd (segment_events / _update_oncoming) na skosie i pomoście:
+		# oś węższego lewego pasa, nie w balustradzie pasa rozdziału; auta
+		# z naprzeciwka w obrębie swojej (węższej) jezdni.
+		if p > d0 - tpl and p < d1 + tpl:
+			var dw := p + 10.0
+			var wx: Transform3D = main.track.transform_at_distance(dw)
+			var wr := (wx.basis.x * Vector3(1, 0, 1)).normalized()
+			var whw := float(main.track.sample_at(dw)["width"]) * 0.5
+			var pose: Transform3D = main._wrong_way_pose(wx, 0.33, NAN, dw)
+			var px := (pose.origin - wx.origin).dot(wr)
+			ww_n += 1
+			ww_dev = maxf(ww_dev, absf(px - main.hwy_lane_at(1, dw)))
+			ww_room = minf(ww_room, whw - (absf(px) + 0.95))
+			for ol in [0.0, 1.0]:
+				var ox: float = (main._oncoming_xf(dw, ol).origin - wx.origin).dot(wr)
+				var o_in := -(whw + TrackGenerator.HIGHWAY_MEDIAN)
+				onc_room = minf(onc_room, minf(o_in - (ox + 0.95), (ox - 0.95) - (o_in - 2.0 * whw)))
 		if p > d0 + 10.0 and p < d1 - 10.0:
 			deck_n += 1
 			var hw := float(main.track.sample_at(p + 10.0)["width"]) * 0.5
@@ -441,7 +463,7 @@ func _measure_clear(d: float) -> void:
 
 ## Znaki w kawałkach wokół pułapki (RoadSign_*, U3).
 func _scan_items(d0: float) -> void:
-	for dd in [d0 - 400.0, d0 - 150.0, d0, d0 + 200.0]:
+	for dd in [d0 - 600.0, d0 - 400.0, d0 - 150.0, d0, d0 + 200.0]:
 		var ch = main.track._chunk_for(dd)
 		if ch == null:
 			continue
@@ -521,8 +543,13 @@ func _end() -> bool:
 			_check(deck_n > 0 and deck_w_dev < 0.05, "jezdnia na pomoście 2 x %.2f m bez pobocza (odchyłka %.3f m)" % [lw2, deck_w_dev])
 			_check(lane_dev < 0.05, "osie pasów botów na pomoście +-%.2f m (odchyłka %.3f m)" % [lw2 * 0.5, lane_dev])
 			_check(rail_miss == 0 and rail_far <= 0.3, "balustrada z kolizją przy krawędzi pasa (%.2f m dalej, %d braków)" % [rail_far, rail_miss])
-			_check(signs.has("A-12c") and absf(float(signs["A-12c"]) - (d0 - sd3)) < 5.0,
-					"znak A-12c %.0f m przed mostem (%s)" % [sd3, str(signs)])
+			var tpl2 := float(tr["taper"])
+			_check(signs.has("A-12c") and absf(float(signs["A-12c"]) - (d0 - tpl2 - sd3)) < 5.0
+					and float(signs["A-12c"]) < d0 - tpl2,
+					"znak A-12c %.0f m przed skosem (%.0f m), nie na nim (%s)" % [sd3, tpl2, str(signs)])
+			_check(ww_n > 0 and ww_dev < 0.05 and ww_room > 0.0,
+					"pod prąd na lewym pasie mostu (odchyłka %.3f m, zapas do krawędzi %.2f m)" % [ww_dev, ww_room])
+			_check(onc_room > 0.0, "z naprzeciwka w obrębie swojej jezdni (zapas %.2f m)" % onc_room)
 			_check(bot_n == 0 or bot_close * 20 <= bot_n, "boty na pomoście z dala od balustrady (%d z %d próbek bliżej niż 0,25 m)" % [bot_close, bot_n])
 		if kind == "drzewa":
 			_check(tree_n > 0 and trunks, "aleja drzew z pniami z kolizją (%d drzew w kawałku)" % tree_n)

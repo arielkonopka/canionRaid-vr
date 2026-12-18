@@ -16,7 +16,7 @@ extends RefCounted
 ## lusterkiem), korek to okno gęstości w TrafficZone.
 ##
 ## Scena (xr_main) udostępnia: _spawn_bot, _spawn_oncoming, _bots,
-## _oncoming, _drv, _can_vanish, feud, _bot_gang, _gang_paint, hwy_lane_off,
+## _oncoming, _drv, _can_vanish, feud, _bot_gang, _gang_paint, hwy_lane_bridge,
 ## _traffic, _score_pay, score, race_time, camera, car.
 
 const HIDE_DIST := 2100.0             # > TrafficZone.FAR_VIEW_DIST
@@ -196,7 +196,7 @@ func _hidden_ahead(p: float, lane: int) -> float:
 	if main.track.is_gap_at(d) or d > main.track.total_length() - 30.0:
 		return -1.0
 	var xf: Transform3D = main.track.transform_at_distance(d)
-	if not main._can_vanish(xf.origin + xf.basis.x * main.hwy_lane_off(lane)):
+	if not main._can_vanish(xf.origin + xf.basis.x * main.hwy_lane_bridge(lane, d)):
 		return -1.0
 	return d
 
@@ -233,7 +233,7 @@ func _wrong_way(p: float, _lvl: int) -> String:
 		return ""
 	var o: OncomingCar = main._oncoming[-1]
 	o.wrong_way = true
-	o.car.global_transform = main._wrong_way_pose(main.track.transform_at_distance(d), o.car.wheel_radius)
+	o.car.global_transform = main._wrong_way_pose(main.track.transform_at_distance(d), o.car.wheel_radius, NAN, d)
 	return "ok (pod prąd %.0f m przed graczem, %.0f km/h)" % [d - p, v]
 
 
@@ -262,7 +262,7 @@ func _chase(p: float, lvl: int) -> String:
 	for i in range(1 + lvl):
 		var d := p - rng.randf_range(350.0, 500.0) - i * 40.0
 		var xf: Transform3D = main.track.transform_at_distance(d)
-		if not main._can_vanish(xf.origin + xf.basis.x * main.hwy_lane_off(1)):
+		if not main._can_vanish(xf.origin + xf.basis.x * main.hwy_lane_bridge(1, d)):
 			continue
 		var b := _bot(d, 1, 1.2, "chase")
 		if b == null:
