@@ -109,8 +109,10 @@ func _make(k: int) -> Dictionary:
 			tr["glare"] = true
 		6:
 			var z := {}
-			for c in structures.zones(float(k - 1) * SEG_LEN, float(k + 1) * SEG_LEN):
-				if int(c["structure"]) == 4 and float(c["end"]) >= float(k - 1) * SEG_LEN \
+			# Tylko podjazd kończący się w odcinku k (przegląd PR #114: okno
+			# k-1..k+1 dawało dwa korki w jednym miejscu z sąsiednich odcinków).
+			for c in structures.zones(float(k) * SEG_LEN, float(k + 1) * SEG_LEN):
+				if int(c["structure"]) == 4 and float(c["end"]) >= float(k) * SEG_LEN \
 						and float(c["end"]) < float(k + 1) * SEG_LEN:
 					z = c
 			if z.is_empty():
@@ -191,7 +193,12 @@ func traps(d0: float, d1: float) -> Array:
 	var out := []
 	for k in range(maxi(int(floor(d0 / SEG_LEN)) - 2, 0), int(floor(d1 / SEG_LEN)) + 2):
 		var tr := trap(k)
-		if not tr.is_empty() and float(tr.get("end", tr["d"])) >= d0 - 400.0 and float(tr["d"]) - 400.0 < d1:
+		# Najdalszy punkt pułapki (przegląd PR #114: światła korka i skos
+		# zwężenia leżą za "d" / "end").
+		if tr.is_empty():
+			continue
+		var far := maxf(float(tr.get("end", tr["d"])), maxf(float(tr.get("queue_start", 0.0)), float(tr.get("drop_start", 0.0))))
+		if far >= d0 - 400.0 and float(tr["d"]) - 400.0 < d1:
 			out.append(tr)
 	return out
 

@@ -82,8 +82,9 @@ class TrapPlan:
             tr.update(d=z["end"], drop_start=z["end"] + DROP_GAP[lvl], glare=True)
         elif t == 6:
             z = None
-            for c in self.st.zones((k - 1) * SEG_LEN, (k + 1) * SEG_LEN):
-                if c["structure"] == 4 and (k - 1) * SEG_LEN <= c["end"] < (k + 1) * SEG_LEN:
+            # Tylko podjazd kończący się w odcinku k (przegląd PR #114).
+            for c in self.st.zones(k * SEG_LEN, (k + 1) * SEG_LEN):
+                if c["structure"] == 4 and k * SEG_LEN <= c["end"] < (k + 1) * SEG_LEN:
                     z = c
             if z is None:
                 return None
@@ -142,7 +143,11 @@ class TrapPlan:
         out = []
         for k in range(max(int(math.floor(d0 / SEG_LEN)) - 2, 0), int(math.floor(d1 / SEG_LEN)) + 2):
             tr = self.trap(k)
-            if tr and tr.get("end", tr["d"]) >= d0 - 400.0 and tr["d"] - 400.0 < d1:
+            if not tr:
+                continue
+            # Najdalszy punkt pułapki (przegląd PR #114).
+            far = max(tr.get("end", tr["d"]), tr.get("queue_start", 0.0), tr.get("drop_start", 0.0))
+            if far >= d0 - 400.0 and tr["d"] - 400.0 < d1:
                 out.append(tr)
         return out
 

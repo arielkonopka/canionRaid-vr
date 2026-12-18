@@ -143,12 +143,34 @@ func _make(k: int) -> Dictionary:
 	var lim: float = LIMIT[s]
 	var t_in := taper_len(LANE_W, lim) * (0.5 if s == 2 else 1.0)
 	var t_out := OUT_TAPER if (s == 7 or s == 6) else t_in
+	# Pułapki z kodu odcinka (etap 4a; dane wprost z kodu, nie z TrapPlan -
+	# TrapPlan czyta strefy stąd, więc odwrotne wywołanie dałoby rekurencję).
+	var trap := int(seg["trap"])
+	var lvl := int(seg["trap_level"])
+	var extra := {}
+	if trap == 1 and s == 7 and structures != null:
+		# Zwężenie za tunelem: skos zaczyna się DROP_GAP za wylotem.
+		for tz in structures.zones(float(k) * SEG_LEN, float(k + 1) * SEG_LEN):
+			if int(tz["structure"]) == 1 and float(tz["start"]) >= float(k) * SEG_LEN:
+				start = float(tz["end"]) + float(TrapPlan.DROP_GAP[lvl])
+				var need := start + t_in + float(BODY_MIN[s]) + t_out + 50.0
+				var cap := _p(j) + (GAP_MIN - 100.0 if _sec(j) != 0 else SEG_LEN)
+				end = clampf(maxf(end, need), start, cap)
+				extra = {"trap": 1}
+				break
+	elif trap == 13 and s == 6:
+		# Roboty trudniejsze: krótszy skos, tablica ze strzałką późno, stare
+		# białe linie na skosie ("duchy").
+		t_in *= float(TrapPlan.WORKS_TAPER[lvl])
+		extra = {"trap": 13, "late_arrow": lvl >= 1, "ghost_lines": lvl >= 2}
 	if end - start < t_in + float(BODY_MIN[s]) + t_out:
 		return {}
 	if plan != null and _blocked(start - WARN, end + CLEAR_AFTER):
 		return {}
-	return {"k": k, "section": s, "start": start, "end": end, "t_in": t_in, "t_out": t_out,
+	var z := {"k": k, "section": s, "start": start, "end": end, "t_in": t_in, "t_out": t_out,
 			"limit": lim, "side": int(seg["variant"]) & 1, "first": (int(seg["variant"]) >> 1) & 1}
+	z.merge(extra)
+	return z
 
 
 ## Pas dla wolnych na podjeździe zaczynającym się w odcinku k (jeden pas
@@ -374,14 +396,16 @@ func _zone_items(z: Dictionary) -> Array:
 	var e: float = z["end"]
 	var t: float = z["t_in"]
 	var out := []
-	if String(SIGN_IN[s]) != "":
+	# Pułapka 1: zapowiedź z TrapPlan (znak wg poziomu), nie WARN m przed.
+	if String(SIGN_IN[s]) != "" and int(z.get("trap", -1)) != 1:
 		out.append({"d": a - WARN, "x": WIDTH * 0.5 + 1.0, "kind": SIGN_IN[s]})
 	if s == 7 or s == 6:
 		var closed := X_LEFT if (s == 6 or int(z["side"]) == 1) else X_RIGHT
 		var sgn := -1.0 if closed < 0.0 else 1.0
 		var outer := closed + sgn * (LANE_W * 0.5 - 0.3)
 		var inner := X_SPLIT + sgn * 0.3
-		out.append({"d": a - 10.0, "x": outer, "kind": "arrow_board"})
+		# Pułapka 13 (late_arrow): tablica już na skosie, nie 10 m przed nim.
+		out.append({"d": a + t * 0.3 if bool(z.get("late_arrow", false)) else a - 10.0, "x": outer, "kind": "arrow_board"})
 		var n := int(t / CONE_TAPER_STEP)
 		for i in n + 1:
 			var f := float(i) / float(n)
@@ -503,6 +527,10 @@ func road_color(d: float) -> Color:
 		return Color(0, 0, 0)
 	var s := int(z["section"])
 	if s == 6:
+		# Pułapka 13 (ghost_lines): na skosie stare białe linie (r < 0,5 -
+		# shader nie rysuje żółtych) prowadzą prosto w pachołki.
+		if bool(z.get("ghost_lines", false)) and d < float(z["start"]) + float(z["t_in"]):
+			return Color(0.3, 0, 0)
 		return Color(1, 0, 0)
 	if s == 4 or s == 3:
 		var la := lanes_at(d)

@@ -2287,8 +2287,11 @@ func _build_highway() -> void:
 			# Pas rozdziału i pobocza z kolizją (przegląd PR #7: bez niej auto
 			# zepchnięte ~0,5 m za krawędź spadało pod nasyp); nasyp w "terrain".
 			_quad_facing(grass, faces, q["md_r"], p["md_r"], p["md_l"], q["md_l"], Vector3.UP)
-			_quad_facing(metal, faces, q["gr0"], p["gr0"], p["gr1"], q["gr1"], -rh)
-			_quad_facing(metal, none, q["gr0"], p["gr0"], p["gr1"], q["gr1"], rh)
+			# Aleja drzew (pułapka 9): bez barierki po prawej - drzewa tuż
+			# za poboczem to właśnie ta pułapka.
+			if not _tree_trap_at(float(smp["dist"])):
+				_quad_facing(metal, faces, q["gr0"], p["gr0"], p["gr1"], q["gr1"], -rh)
+				_quad_facing(metal, none, q["gr0"], p["gr0"], p["gr1"], q["gr1"], rh)
 			_quad_facing(metal, faces, q["gl0"], p["gl0"], p["gl1"], q["gl1"], rh)
 			_quad_facing(metal, none, q["gl0"], p["gl0"], p["gl1"], q["gl1"], -rh)
 			_quad_facing(grass, faces, q["sr0"], p["sr0"], p["er0"], q["er0"], Vector3.UP)
@@ -2490,6 +2493,7 @@ func _build_section_items() -> void:
 	var inv := global_transform.affine_inverse()
 	var cones: Array[Transform3D] = []
 	var posts: Array[Transform3D] = []
+	var trees: Array[Transform3D] = []
 	for it in its:
 		var d: float = it["d"]
 		var x: float = it["x"]
@@ -2526,11 +2530,58 @@ func _build_section_items() -> void:
 				_windsock(up_xf)
 			"patch_milled", "patch_oil", "patch_ruts", "patch_gravel":
 				pass                       # plama to nawierzchnia "patch<poziom>" (generator)
+			"tree":
+				# Tylko po prawej: z lewej w 1+1 jest pas rozdziału 3 m z barierą
+				# betonową (drzewa stałyby w niej albo na drugiej jezdni).
+				if x > 0.0:
+					# Na skarpie nasypu (1:2 od krawędzi pobocza, najwyżej ROAD_Y).
+					var hw_t := float(_sample_near(d)["width"]) * 0.5
+					var tx := up_xf
+					tx.origin.y -= clampf((x - hw_t - 0.6) * 0.5, 0.0, HighwayGenerator.ROAD_Y)
+					trees.append(tx)
 	if not cones.is_empty():
 		_cones = _mm("Cones", _cone_mesh(), cones)
 		_cone_bands = _mm("ConeBands", _cone_band_mesh(), cones)
 	if not posts.is_empty():
 		_posts_mm = _mm("Posts", _post_mesh(), posts)
+	if not trees.is_empty():
+		_tree_alley(trees)
+
+
+## Aleja drzew (pułapka 9): liściaste z Scenery jako MultiMesh, pnie
+## z kolizją (ośmiokątny graniastosłup r 0,3 m, 3 m) w jednym ciele -
+## uderzenie w drzewo to twarda przeszkoda, jak w realu.
+func _tree_alley(xfs: Array[Transform3D]) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(name) ^ 0x7EE5
+	var shown: Array[Transform3D] = []
+	var faces := PackedVector3Array()
+	for xf in xfs:
+		var sc := rng.randf_range(1.0, 1.35)
+		shown.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc)), xf.origin))
+		var o := xf.origin
+		for i in 8:
+			var a0 := TAU * float(i) / 8.0
+			var a1 := TAU * float(i + 1) / 8.0
+			var p0 := o + Vector3(cos(a0), 0, sin(a0)) * 0.3
+			var p1 := o + Vector3(cos(a1), 0, sin(a1)) * 0.3
+			faces.append_array(_quad_faces(p0 + Vector3.DOWN * 0.5, p1 + Vector3.DOWN * 0.5, p1 + Vector3.UP * 3.0, p0 + Vector3.UP * 3.0))
+			faces.append_array(_quad_faces(p1 + Vector3.DOWN * 0.5, p0 + Vector3.DOWN * 0.5, p0 + Vector3.UP * 3.0, p1 + Vector3.UP * 3.0))
+	if not _shared_mats.has("alley_tree"):
+		_shared_mats["alley_tree"] = Scenery.broadleaf()
+	var mi := _mm("TreeAlley", _shared_mats["alley_tree"], shown)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_collision_body("TreeTrunks", faces, "rock", 0.55)
+
+
+## Czy w d stoi aleja drzew (pułapka 9) - wtedy bez barierki po prawej.
+func _tree_trap_at(d: float) -> bool:
+	if hwy_traps == null:
+		return false
+	for tr in hwy_traps.traps(d, d + 0.001):
+		if int(tr["trap"]) == 9 and d >= float(tr["d"]) - 20.0 and d < float(tr["end"]) + 20.0:
+			return true
+	return false
 
 
 ## Tablica U-3 (kierująca na łuku): czerwona z białym grotem w stronę
