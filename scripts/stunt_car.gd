@@ -646,7 +646,9 @@ func set_high_beam(t: float) -> void:
 
 ## Światła awaryjne (bot w korku za szczytem, pułapka 6): pomarańczowe
 ## "gwiazdki" w tylnych narożnikach jak BEAM_STAR - nieoświetlane quady,
-## mruganie robi wołający (on/off), zapis tylko przy zmianie.
+## mruganie robi wołający (on/off), zapis tylko przy zmianie. Siatka
+## z materiałem wspólna dla wszystkich aut (jeden zasób, batching).
+static var _hazard_quad: QuadMesh
 var _hazard_stars: Array[MeshInstance3D] = []
 var _hazard_on := false
 func set_hazard(on: bool) -> void:
@@ -654,20 +656,21 @@ func set_hazard(on: bool) -> void:
 		return
 	_hazard_on = on
 	if _hazard_stars.is_empty() and on:
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-		mat.albedo_color = Color(1.0, 0.55, 0.05, 1.0)
-		var q := QuadMesh.new()
-		q.size = Vector2(0.7, 0.7)
-		q.material = mat
+		if _hazard_quad == null:
+			var mat := StandardMaterial3D.new()
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			mat.albedo_color = Color(1.0, 0.55, 0.05, 1.0)
+			_hazard_quad = QuadMesh.new()
+			_hazard_quad.size = Vector2(0.7, 0.7)
+			_hazard_quad.material = mat
 		var hw := absf(wheels[0].mount.x - wheels[1].mount.x) * 0.5 if wheels.size() > 1 else 0.7
 		var zr := (maxf(wheels[2].mount.z, wheels[3].mount.z) if wheels.size() > 3 else 1.3) + 0.9
 		for sx in [-1.0, 1.0]:
 			var mi := MeshInstance3D.new()
-			mi.mesh = q
+			mi.mesh = _hazard_quad
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mi.position = Vector3(sx * hw * 0.9, 0.15, zr)
 			add_child(mi)

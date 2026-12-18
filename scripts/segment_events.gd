@@ -62,8 +62,13 @@ const JAM_CRAWL := 15.0               # [km/h] pełzanie w korku
 const JAM_JOIN := 250.0               # [m] spokojne auto tak blisko tyłu dołącza
 ## k pułapki -> wynik (jak `done`).
 var trap_done := {}
-## Auto korka -> {"tr", "hazard"}.
-var _jam := {}
+## Auta korka: {"b", "tr", "hazard"} (tablica - przegląd od końca
+## z remove_at, bez kopii kluczy co krok).
+var _jam: Array = []
+## k pułapki -> najmniejszy dist auta korka (tył) / plan pułapki; trwałe
+## słowniki - co krok tylko nadpisywane (bez alokacji).
+var _jam_rear := {}
+var _jam_tr := {}
 
 
 func _init(p_code: SegmentCode, p_main, seed_v := 1) -> void:
@@ -411,15 +416,17 @@ func _trap_jam(tr: Dictionary) -> String:
 	var qs := float(tr["queue_start"])
 	if main.track.is_gap_at(qs) or qs > main.track.total_length() - 30.0:
 		return ""
-	var n_l := 2
-	if main.track.sections:
-		n_l = clampi((main.track.sections.lanes_at(qe)["fwd"] as Array).size(), 1, 3)
+	var n_l := _jam_lanes(qe)
 	var per := mini(floori(float(JAM_CARS) / float(n_l)), int((qs - qe) / JAM_GAP))
 	var spots := []
 	for i in range(per):
 		for l in range(n_l):
 			# Pasy przesunięte o pół odstępu - nie stoją jak od linijki.
 			var d := qe + JAM_GAP * (float(i) + 0.5 * float(l % 2))
+			# Liczba pasów w miejscu auta (zwężenie w korku - hwy_lane_at
+			# przycina pas, dwa auta stałyby w sobie).
+			if l >= _jam_lanes(d):
+				continue
 			var xf: Transform3D = main.track.transform_at_distance(d)
 			var pos: Vector3 = xf.origin + xf.basis.x * main.hwy_lane_at(l, d)
 			if not main._can_vanish(pos):
@@ -433,38 +440,75 @@ func _trap_jam(tr: Dictionary) -> String:
 			break
 		var d := float(sp[0])
 		var xf: Transform3D = main.track.transform_at_distance(d)
-		b.global_transform = Transform3D(xf.basis, xf.origin + xf.basis.x * main.hwy_lane_at(int(sp[1]), d) + xf.basis.y * 0.9)
+		# Wysokość jak na szynie (BotDriver, 0,62 m - osiadłe na kołach):
+		# zamrożony nie wisi i nie opada przy budzeniu na oczach gracza.
+		b.global_transform = Transform3D(xf.basis, xf.origin + xf.basis.x * main.hwy_lane_at(int(sp[1]), d) + xf.basis.y * 0.62)
 		b.linear_velocity = Vector3.ZERO
+		b.angular_velocity = Vector3.ZERO
+		for w in b.wheels:
+			w.omega = 0.0
 		b.freeze = true
 		var drv: BotDriver = main._drv(b)
 		drv.hold = true
 		drv.speed_k = 0.0
-		_jam[b] = {"tr": tr, "hazard": bool(tr["hazards"]) and bool(sp[2])}
+		_jam_add(b, tr, bool(sp[2]))
 		n += 1
 	if n == 0:
 		return "przepadło: spawn"
 	return "ok (%d aut, %.0f-%.0f m, %d pasy)" % [n, qe, qs, n_l]
 
 
+## Pasy naszej jezdni w miejscu d (1-3; bez przekrojów 2).
+func _jam_lanes(d: float) -> int:
+	if not main.track.sections:
+		return 2
+	return clampi((main.track.sections.lanes_at(d)["fwd"] as Array).size(), 1, 3)
+
+
+## Auto do korka; awaryjne tylko z tr.hazards (poziom 3 - bez nich).
+func _jam_add(b: StuntCar, tr: Dictionary, rear: bool) -> void:
+	_jam.append({"b": b, "tr": tr, "hazard": rear and bool(tr["hazards"])})
+	var k := int(tr["k"])
+	_jam_tr[k] = tr
+	if not _jam_rear.has(k):
+		_jam_rear[k] = INF
+
+
+## Spokojne auto (ruch) dojeżdża do korka i staje na końcu - miga
+## awaryjnymi jak tył korka, o ile poziom je przewiduje.
+func _jam_join(b: StuntCar, tr: Dictionary) -> void:
+	var drv: BotDriver = main._drv(b)
+	drv.event = "trap_jam"
+	drv.speed_k = 0.0                      # pełzanie od następnego kroku
+	_jam_add(b, tr, true)
+
+
 ## Korek w toku: budzenie przy graczu, rozładowanie za zatorem, awaryjne,
 ## dojeżdżające spokojne auta stają na końcu.
 func _update_jams(p: float) -> void:
 	if _jam.is_empty():
+		if not _jam_rear.is_empty():
+			_jam_rear.clear()
+			_jam_tr.clear()
 		return
 	var blink := fmod(main.race_time, 0.8) < 0.4
-	var rear := {}                     # k pułapki -> [tr, najmniejszy dist]
-	for b in _jam.keys():
+	for k in _jam_rear:
+		_jam_rear[k] = INF
+	var i := _jam.size() - 1
+	while i >= 0:
+		var j: Dictionary = _jam[i]
+		i -= 1
+		var b = j["b"]
 		# Auto z puli użyte ponownie ma nowego kierowcę (event "").
 		if not is_instance_valid(b) or not main._bots.has(b) or main._drv(b).event != "trap_jam":
-			_jam.erase(b)
+			_jam.remove_at(i + 1)
 			continue
-		var j: Dictionary = _jam[b]
 		var tr: Dictionary = j["tr"]
 		var drv: BotDriver = main._drv(b)
 		var crawl := JAM_CRAWL / maxf(_limit(drv.dist), 10.0)
 		if drv.rage > 0.05:
 			b.set_hazard(false)
-			_jam.erase(b)
+			_jam.remove_at(i + 1)
 			continue
 		if drv.hold:
 			if p > float(tr["queue_end"]) - JAM_WAKE:
@@ -482,26 +526,27 @@ func _update_jams(p: float) -> void:
 			drv.speed_k = crawl if p > float(tr["queue_end"]) - JAM_WAKE else 0.0
 		b.set_hazard(bool(j["hazard"]) and blink)
 		var k := int(tr["k"])
-		if not rear.has(k) or drv.dist < float(rear[k][1]):
-			rear[k] = [tr, drv.dist]
+		if drv.dist < float(_jam_rear[k]):
+			_jam_rear[k] = drv.dist
 	# Spokojne auta (ruch) dojeżdżające do korka stają za nim - także na
 	# szynie, gdzie nie hamują przed autami (przejechałyby przez korek).
-	for k in rear:
-		var tr: Dictionary = rear[k][0]
-		var back := float(rear[k][1])
+	for k in _jam_rear:
+		var back := float(_jam_rear[k])
+		if back == INF:
+			continue
+		var tr: Dictionary = _jam_tr[k]
 		for b in main._bots:
 			var drv: BotDriver = main._drv(b)
 			if drv.event != "" or drv.rage > 0.05 or drv.persona != "" \
 					or drv.dist >= float(tr["queue_start"]) or drv.dist < back - JAM_JOIN:
 				continue
-			drv.event = "trap_jam"
-			drv.speed_k = 0.0              # pełzanie od następnego kroku
-			_jam[b] = {"tr": tr, "hazard": true}
+			_jam_join(b, tr)
 
 
 func _jam_alive(k: int) -> bool:
-	for b in _jam:
-		if int(_jam[b]["tr"]["k"]) == k and is_instance_valid(b) and main._bots.has(b) \
+	for j in _jam:
+		var b = j["b"]
+		if int(j["tr"]["k"]) == k and is_instance_valid(b) and main._bots.has(b) \
 				and main._drv(b).event == "trap_jam":
 			return true
 	return false
@@ -510,8 +555,8 @@ func _jam_alive(k: int) -> bool:
 ## Ruch (TrafficZone) nie stawia aut w korku ani tuż przed nim - na szynie
 ## jechałyby przez stojące auta. Za korkiem i przed nim (dalej) - tak.
 func jam_blocks(d: float) -> bool:
-	for b in _jam:
-		var tr: Dictionary = _jam[b]["tr"]
+	for j in _jam:
+		var tr: Dictionary = j["tr"]
 		if d > float(tr["queue_end"]) - 200.0 and d < float(tr["queue_start"]) + 30.0:
 			return true
 	return false

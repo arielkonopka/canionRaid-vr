@@ -51,6 +51,8 @@ var jam_in := 0
 var hazard_seen := false
 var jam_woke := false
 var jam_released := 0
+var jam_flag_bad := 0
+var jam_lvl3 := ""
 
 
 func _initialize() -> void:
@@ -204,6 +206,11 @@ func _physics_process(_delta: float) -> bool:
 						jam_frozen += 1
 			jam_seen = jb.size()
 			print("  korek przy graczu %.0f m przed szczytem: %d aut, %d w [%.0f, %.0f], pasy %s" % [d0 - p, jb.size(), jam_in, qe, qs, str(jam_lanes.keys())])
+		# Awaryjne tylko z planu (tr.hazards; poziom 3 bez nich) - także
+		# auta ruchu dołączające na końcu.
+		for j in main.segments._jam:
+			if bool(j["hazard"]) and not bool(j["tr"]["hazards"]):
+				jam_flag_bad += 1
 		if p > d0 - 300.0 and p < qe:
 			for b in jb:
 				if not b._hazard_stars.is_empty() and b._hazard_stars[0].visible:
@@ -219,6 +226,7 @@ func _physics_process(_delta: float) -> bool:
 					jam_released += 1
 			_scan_items(d0)
 			_scan_items(qe - TrapPlan.sign_dist(int(tr["level"])))
+			jam_lvl3 = _jam_lvl3_check(p)
 			return _end()
 	# Zrzuty.
 	if out_dir != "":
@@ -255,6 +263,33 @@ func _scan_items(d0: float) -> void:
 				u3s[n.get_instance_id()] = true
 			elif nm.begins_with("RoadSign"):
 				signs[String(n.get_meta("sign", ""))] = float(n.get_meta("d", 0.0))
+
+
+## Korek poziomu 3 (bez awaryjnych) na tej trasie nie wypada - sprawdzenie
+## na kopii planu: spokojne auto dołącza do korka z hazards false/true,
+## miga tylko przy true. "" = dobrze.
+func _jam_lvl3_check(p: float) -> String:
+	var se = main.segments
+	var got := []
+	for hz in [false, true]:
+		var n: int = main._bots.size()
+		main._spawn_bot(p + 400.0, 0, 30.0)
+		if main._bots.size() == n:
+			return "(spawn nie wyszedł)"
+		var b: StuntCar = main._bots[-1]
+		var t2: Dictionary = tr.duplicate()
+		t2["k"] = -10 - int(hz)
+		t2["hazards"] = hz
+		t2["queue_end"] = p + 350.0
+		t2["queue_start"] = p + 900.0
+		se._jam_join(b, t2)
+		var on := false
+		for t in [0.1, 0.5, 0.9]:        # obie fazy mrugania
+			main.race_time = t
+			se._update_jams(p)
+			on = on or (not b._hazard_stars.is_empty() and b._hazard_stars[0].visible)
+		got.append(on)
+	return "" if got == [false, true] else "(false->%s, true->%s)" % [got[0], got[1]]
 
 
 func _end() -> bool:
@@ -303,6 +338,8 @@ func _end() -> bool:
 			_check(hazard_seen == bool(tr["hazards"]), "światła awaryjne tyłu korka (%s, plan %s)" % [hazard_seen, tr["hazards"]])
 			_check(jam_woke, "korek ożywa przy graczu (fizyka, pełzanie)")
 			print("  rozładowane za zatorem: %d aut" % jam_released)
+			_check(jam_flag_bad == 0, "awaryjne w korku tylko z tr.hazards (%d naruszeń)" % jam_flag_bad)
+			_check(jam_lvl3 == "", "dołączające auto bez awaryjnych przy hazards=false, z nimi przy true %s" % jam_lvl3)
 			_check(signs.has("A-30") and absf(float(signs["A-30"]) - (qe - sd3)) < 5.0,
 					"znak A-30 %.0f m przed końcem korka (%s)" % [sd3, str(signs)])
 	print("trap_drive_test: ", "OK (0 błędów)" if fails == 0 else "BŁĄD (%d błędów)" % fails)
