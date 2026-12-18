@@ -989,6 +989,40 @@ func _bot_style(bot: StuntCar, st: String) -> void:
 	bot.apply_suspension_preset(d["suspension"])
 
 
+## Wysoka zabudowa (pułapka 7, niski wiadukt): część furgonów botów ze
+## skrzynią CARGO_H m; do CARGO_NEAR przed niskim wiaduktem także część
+## innych aut (zamienione na furgon). Wybór z hasha miejsca, nie z _bot_rng
+## (reszta ruchu i odrodzenia bez zmian).
+const CARGO_H := [4.1, 4.3, 4.5, 4.7]
+const CARGO_P := 0.4
+const CARGO_NEAR_P := 0.15
+const CARGO_NEAR := 4000.0
+func _bot_cargo(bot: StuntCar, d: float) -> void:
+	var hh := SegmentCode._mix(0xCA460, int(d))
+	var u := float(hh & 0xFFFF) / 65536.0
+	var tall := bot.style == "furgon" and u < CARGO_P
+	var tp = track.get("traps") if track else null
+	if not tall and tp != null and u < CARGO_NEAR_P:
+		for tr in (tp as TrapPlan).traps(d, d + CARGO_NEAR):
+			if int(tr["trap"]) == 7 and float(tr["d"]) > d:
+				tall = true
+				_bot_style(bot, "furgon")
+				break
+	bot.set_cargo(float(CARGO_H[(hh >> 16) & 3]) if tall else 0.0)
+
+
+## Furiat rozbity o niski wiadukt (pułapka 7) w zasięgu wzroku gracza (z fizyką,
+## do 250 m - pościg bywa za graczem, w lusterku): punkty jak za rozbicie.
+func _trap_wreck(b: StuntCar, drv: BotDriver) -> bool:
+	var tp = track.get("traps") if track else null
+	if b.cargo_h <= 0.0 or tp == null or drv.on_rail or absf(drv.dist - _last_safe_dist) > 250.0:
+		return false
+	for tr in (tp as TrapPlan).traps(drv.dist - 100.0, drv.dist + 100.0):
+		if int(tr["trap"]) == 7 and absf(drv.dist - float(tr["d"])) < 80.0 and float(tr["clear"]) < b.cargo_h:
+			return true
+	return false
+
+
 ## Wybuch auta `c` (gracz, bot, auto ze scenki) w kolorze jego lakieru.
 func _explode(c: StuntCar) -> void:
 	Perf.mark("explosion")
@@ -1578,7 +1612,10 @@ func _update_bots(delta: float) -> void:
 				# Spadek w otchłań (błąd toru, nie zasługa gracza) - "lost",
 				# bez premii za wybuch (przegląd punktacji).
 				var fell_out: bool = b.global_position.y < -50.0
-				score_chase_close(b, "wreck" if dead and not fell_out else "lost")
+				var why := "wreck" if dead and not fell_out else "lost"
+				if why == "wreck" and _trap_wreck(b, drv):
+					why = "trap"
+				score_chase_close(b, why)
 			if dead:
 				if b == _extremist and race_time - _x_contact_t < 10.0:
 					_score_pay(score.award_free("extremist_wreck", 500, race_time, "EKSTREMISTA ROZBITY"))
@@ -1671,6 +1708,7 @@ func _spawn_bot(d: float, lane_i := -1, speed_kmh := -1.0) -> void:
 	Perf.mark("bot_spawn")
 	var bot := _take_bot()
 	_bot_style(bot, _pick_style())
+	_bot_cargo(bot, d)
 	var gs := _gs
 	if gs:
 		# Gang bota (FeudDirector): kolor gangu, żeby było widać, kto z kim.

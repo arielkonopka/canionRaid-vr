@@ -1101,6 +1101,15 @@ func _road_sign(dist: float, kind: String, value := 0, plate := "", lift := 0.0)
 			if kind == "highway_end":
 				var bar := _sign_box(root, Vector3(0.95, 0.07, 0.01), face + Vector3(0, 0, 0.025), mats["red"])
 				bar.rotation = Vector3(0, 0, -0.75)
+		"B-16":
+			# B-16 zakaz wjazdu pojazdów wyższych niż: biała tarcza, czerwone
+			# obrzeże, liczba (value = dm) między czarnymi grotami (góra, dół).
+			_sign_disc(root, face, 0.38, mats["red"], 0.0)
+			_sign_disc(root, face, 0.30, mats["white"], 0.012)
+			_sign_text(root, "%d,%d m" % [value / 10, value % 10], face + Vector3(0, 0, 0.03), 0.0016, Color.BLACK)
+			for k in [-1.0, 1.0]:
+				_sign_tri(root, face + Vector3(0, 0.2 * k, 0.025), 0.05, mats["black"], 0.0)
+				(root.get_child(root.get_child_count() - 1) as Node3D).rotation = Vector3(0, 0, PI if k > 0.0 else 0.0)
 		"repair":
 			# Znak warsztatu: niebieska tablica, białe pole, klucz.
 			_sign_box(root, Vector3(0.6, 0.85, 0.02), face, _flat_mat("sign_blue", Color(0.05, 0.25, 0.65)))
@@ -2524,6 +2533,10 @@ func _build_section_items() -> void:
 				_road_sign(d, "slippery")
 			"A-12c", "A-19", "A-30":
 				_road_sign(d, kind)
+			"B-16":
+				_road_sign(d, "B-16", int(round(_low_clear(d + 400.0) * 10.0)))
+			"clearance_bar":
+				_clearance_bar(d)
 			"U-3":
 				_chevron_board(up_xf, x)
 			"windsock":
@@ -2574,6 +2587,45 @@ func _tree_alley(xfs: Array[Transform3D]) -> void:
 	var mi := _mm("TreeAlley", _shared_mats["alley_tree"], shown)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_collision_body("TreeTrunks", faces, "rock", 0.55)
+
+
+## Prześwit niskiego wiaduktu (pułapka 7) najbliżej przed d (do 400 m)
+## albo 0.
+func _low_clear(d: float) -> float:
+	if hwy_traps == null:
+		return 0.0
+	for tr in hwy_traps.traps(d - 400.0, d):
+		if int(tr["trap"]) == 7 and float(tr["d"]) <= d + 1.0 and float(tr["d"]) > d - 400.0:
+			return float(tr["clear"])
+	return 0.0
+
+
+## Belka z wysokością (pułapka 7, zapowiedź naturalna): żółto-czarne pasy
+## na czole pomostu wiaduktu nad naszą jezdnią i tablica z prześwitem.
+## Czoło pomostu = początek strefy (d); pomost leży poziomo na prześwicie.
+func _clearance_bar(d: float) -> void:
+	var clear := _low_clear(d)
+	if clear <= 0.0:
+		return
+	var root := _node_at("ClearanceBar", d)
+	root.set_meta("clear", clear)
+	var fwd_h := (-root.basis.z * Vector3(1, 0, 1)).normalized()
+	root.basis = Basis.looking_at(fwd_h, Vector3.UP)
+	var w := float(_sample_near(d)["width"])
+	var mats := _sign_mats()
+	# Pasy co 0,6 m na całej szerokości jezdni, 1,2 m wysokości pomostu.
+	var n := int(ceil(w / 0.6))
+	for i in n:
+		var x := -w * 0.5 + 0.3 + 0.6 * float(i)
+		var bar := _sign_box(root, Vector3(0.42, 1.0, 0.02), Vector3(x, clear + 0.6, 0.02),
+				mats["yellow"] if i % 2 == 0 else mats["black"])
+		bar.rotation = Vector3(0, 0, 0.6)
+		bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Tablica z prześwitem nad prawym pasem (jak B-16, tylko liczba).
+	var px := w * 0.25
+	_sign_box(root, Vector3(1.3, 0.5, 0.02), Vector3(px, clear + 0.6, 0.05), mats["white"])
+	_sign_text(root, "%d,%d m" % [int(round(clear * 10.0)) / 10, int(round(clear * 10.0)) % 10],
+			Vector3(px, clear + 0.6, 0.07), 0.004, Color.BLACK)
 
 
 ## Czy w d stoi aleja drzew (pułapka 9) - wtedy bez barierki po prawej.

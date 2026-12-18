@@ -6,10 +6,11 @@ extends SceneTree
 ##   (z oknem i katalogiem: zrzuty)  ... -- luk /katalog
 ## Rodzaje: luk (0, trasa 18), plama (12, trasa 74), zw_tunel (1),
 ## roboty (13), drzewa (9), korek (6, za szczytem; autopilot przenika przez
-## auta - sprawdza obecność, miejsce i światła korka, nie hamowanie).
+## auta - sprawdza obecność, miejsce i światła korka, nie hamowanie),
+## wiadukt_niski (7, trasa 109: 39,8 km, poziom 2).
 
 const KINDS := {"luk": [18, 0], "plama": [74, 12], "zw_tunel": [35, 1], "roboty": [78, 13], "drzewa": [123, 9],
-		"korek": [288, 6]}
+		"korek": [288, 6], "wiadukt_niski": [109, 7]}
 
 var main
 var kind := "luk"
@@ -53,6 +54,18 @@ var jam_woke := false
 var jam_released := 0
 var jam_flag_bad := 0
 var jam_lvl3 := ""
+# wiadukt_niski
+var ray_clear := NAN
+var ray_what := ""
+var bar_clear := 0.0
+var calm: StuntCar
+var calm_top := NAN
+var calm_state := ""
+var ram: StuntCar
+var ram_free := false
+var ram_t := 0.0
+var ram_v0 := 0.0
+var ram_state := ""
 
 
 func _initialize() -> void:
@@ -228,6 +241,11 @@ func _physics_process(_delta: float) -> bool:
 			_scan_items(qe - TrapPlan.sign_dist(int(tr["level"])))
 			jam_lvl3 = _jam_lvl3_check(p)
 			return _end()
+	if kind == "wiadukt_niski":
+		_low_step(p, d0)
+		if p > d0 + 100.0 and pending == "":
+			_scan_items(d0)
+			return _end()
 	# Zrzuty.
 	if out_dir != "":
 		if cam == null:
@@ -249,6 +267,102 @@ func _physics_process(_delta: float) -> bool:
 			print("zrzut ", pending)
 			pending = ""
 	return false
+
+
+## Niski wiadukt: prześwit promieniem w górę, spokojny wysoki bot staje na
+## poboczu przed belką, wysoki bez kierowcy (jak furiat) zatrzymuje się na niej.
+func _low_step(p: float, d0: float) -> void:
+	var clear := float(tr["clear"])
+	if is_nan(ray_clear) and p > d0 - 300.0:
+		_measure_clear(d0 + 7.0)
+		for n in main.track._chunk_for(d0).get_children():
+			if String(n.name).contains("ClearanceBar"):
+				bar_clear = float(n.get_meta("clear", 0.0))
+	# Spokojny: furgon ze skrzynią 4,7 m 700 m przed wiaduktem (gracz 1,5 km).
+	if calm == null and calm_state == "" and p > d0 - 1500.0:
+		var n0: int = main._bots.size()
+		main._spawn_bot(d0 - 700.0, 0)
+		if main._bots.size() > n0:
+			calm = main._bots[-1]
+			main._bot_style(calm, "furgon")
+			calm.set_cargo(4.7)
+		else:
+			calm_state = "nie powstał"
+	if calm != null and calm_state == "" and p > d0 - 60.0:
+		if not is_instance_valid(calm) or not (calm in main._bots):
+			calm_state = "zniknął"
+		else:
+			var drv: BotDriver = main._drv(calm)
+			var cx: Transform3D = main.track.transform_at_distance(drv.dist)
+			var off: float = (calm.global_position - cx.origin).dot(cx.basis.x)
+			calm_state = "d %.0f m przed czołem, %.1f km/h, %.1f m od osi (pobocze %.1f), rozbity %s" % [
+					d0 - drv.dist, calm.linear_velocity.length() * 3.6, off, drv._x_shoulder_off(), str(calm.is_wrecked)]
+			var ok: bool = d0 - drv.dist > 25.0 and d0 - drv.dist < 70.0 and calm.linear_velocity.length() < 1.0 \
+					and absf(off - drv._x_shoulder_off()) < 1.0 and not calm.is_wrecked
+			calm_state = ("OK " if ok else "ZLE ") + calm_state
+			# Wierzch skrzyni nad jezdnią (stoi, z fizyką).
+			var cs := calm.get_node("CargoShape") as CollisionShape3D
+			var top := cs.global_position.y + (cs.shape as BoxShape3D).size.y * 0.5
+			var q := PhysicsRayQueryParameters3D.create(calm.global_position + Vector3.UP * 0.5, calm.global_position + Vector3.DOWN * 4.0)
+			q.exclude = [calm.get_rid()]
+			var h: Dictionary = calm.get_world_3d().direct_space_state.intersect_ray(q)
+			if not h.is_empty():
+				calm_top = top - (h["position"] as Vector3).y
+	# Taran: furgon ze skrzynią 4,7 m bez kierowcy na lewym pasie, 25 m/s
+	# prowadzony do 8 m przed czołem, dalej sam (fizyka).
+	if ram == null and ram_state == "" and p > d0 - 450.0:
+		ram = main._take_bot()
+		main._bot_style(ram, "furgon")
+		ram.set_cargo(4.7)
+		main.car.add_collision_exception_with(ram)
+		var xf: Transform3D = main.track.transform_at_distance(d0 - 200.0)
+		ram.place(Transform3D(xf.basis, xf.origin + xf.basis.x * main.hwy_lane_at(1, d0 - 200.0) + xf.basis.y * 0.9))
+		ram._settle_t = 0.0
+		for c in main._bots:
+			ram.add_collision_exception_with(c)
+	if ram != null and ram_state == "":
+		var ns: Dictionary = main.track.nearest_sample(ram.global_position)
+		var rd := float(ns.get("dist", 0.0))
+		ram.throttle = 0.0
+		ram.brake = 0.0
+		ram.steer = 0.0
+		if not ram_free:
+			var rx: Transform3D = main.track.transform_at_distance(rd + 2.0)
+			var ro: float = (ram.global_position - rx.origin).dot(rx.basis.x) - main.hwy_lane_at(1, rd)
+			ram.global_basis = rx.basis
+			ram.linear_velocity = -rx.basis.z * 25.0 - rx.basis.x * ro * 2.0 + rx.basis.y * minf(ram.linear_velocity.dot(rx.basis.y), 0.0)
+			ram.angular_velocity = Vector3.ZERO
+			if rd > d0 - 8.0:
+				ram_free = true
+				ram_v0 = ram.linear_velocity.length()
+		else:
+			ram_t += 1.0 / Engine.physics_ticks_per_second
+			if ram_t > 2.0:
+				var v := Vector2(ram.linear_velocity.x, ram.linear_velocity.z).length()
+				var ok := v < 0.5 * ram_v0 and rd < d0 + 14.0
+				ram_state = ("OK " if ok else "ZLE ") + "z %.0f do %.1f m/s, d %.1f m za czołem, uderzenie %s, konstrukcja %.0f%%" % [
+						ram_v0, v, rd - d0, str(ram.last_hit.get("what", "-")), float(ram.damage["structure"]) * 100.0]
+
+
+func _measure_clear(d: float) -> void:
+	var xf: Transform3D = main.track.transform_at_distance(d)
+	var o: Vector3 = xf.origin + xf.basis.x * main.hwy_lane_off(0)
+	var ss: PhysicsDirectSpaceState3D = main.car.get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(o + Vector3.UP * 2.0, o + Vector3.DOWN * 3.0)
+	q.exclude = [main.car.get_rid()]
+	var h: Dictionary = ss.intersect_ray(q)
+	if h.is_empty():
+		ray_clear = -1.0
+		return
+	var ry := (h["position"] as Vector3).y
+	var q2 := PhysicsRayQueryParameters3D.create(Vector3(o.x, ry + 0.2, o.z), Vector3(o.x, ry + 12.0, o.z))
+	q2.exclude = [main.car.get_rid()]
+	var h2: Dictionary = ss.intersect_ray(q2)
+	if h2.is_empty():
+		ray_clear = INF
+		return
+	ray_what = String((h2["collider"] as Node).name)
+	ray_clear = (h2["position"] as Vector3).y - ry
 
 
 ## Znaki w kawałkach wokół pułapki (RoadSign_*, U3).
@@ -342,5 +456,16 @@ func _end() -> bool:
 			_check(jam_lvl3 == "", "dołączające auto bez awaryjnych przy hazards=false, z nimi przy true %s" % jam_lvl3)
 			_check(signs.has("A-30") and absf(float(signs["A-30"]) - (qe - sd3)) < 5.0,
 					"znak A-30 %.0f m przed końcem korka (%s)" % [sd3, str(signs)])
+		if kind == "wiadukt_niski":
+			var cl := float(tr["clear"])
+			_check(absf(ray_clear - cl) < 0.05 and ray_what.contains("Overpass"),
+					"prześwit pod pomostem %.2f m = plan %.1f m (%s)" % [ray_clear, cl, ray_what])
+			_check(signs.has("B-16") and absf(float(signs["B-16"]) - (d0 - sd3)) < 5.0,
+					"znak B-16 %.0f m przed wiaduktem (%s)" % [sd3, str(signs)])
+			_check(absf(bar_clear - cl) < 0.01, "belka z wysokością %.1f m na pomoście" % bar_clear)
+			_check(not is_nan(calm_top) and absf(calm_top - 4.7) < 0.15,
+					"wierzch skrzyni wysokiego bota %.2f m nad jezdnią (zabudowa 4,7 m)" % calm_top)
+			_check(calm_state.begins_with("OK"), "spokojny wysoki bot stoi na poboczu przed belką (%s)" % calm_state)
+			_check(ram_state.begins_with("OK"), "wysoki bez kierowcy zatrzymany na belce (%s)" % ram_state)
 	print("trap_drive_test: ", "OK (0 błędów)" if fails == 0 else "BŁĄD (%d błędów)" % fails)
 	return true

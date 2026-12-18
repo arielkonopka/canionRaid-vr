@@ -3580,3 +3580,56 @@ func _style_visuals(on: bool) -> void:
 		w.node.add_child(wm)
 		_style_wheels.append(wm)
 	set_paint(_paint_color)
+
+
+# --------------------------------------------------------------------------
+# Wysoka zabudowa (pułapka 7, niski wiadukt; decyzja użytkownika 2026-11-17)
+# --------------------------------------------------------------------------
+
+## Wysokość auta nad jezdnią [m] z zabudową (skrzynia na furgonie bota) albo
+## 0 = bez. Skrzynia ma kolizję - za niski wiadukt zatrzymuje ją fizyka.
+var cargo_h := 0.0
+var _cargo: MeshInstance3D
+var _cargo_shape: CollisionShape3D
+static var _cargo_mat: StandardMaterial3D
+## Jezdnia w układzie auta przy postoju (ugięcie ~0,3 skoku; sprawdzone
+## w trap_drive_test -- wiadukt_niski: wierzch skrzyni względem jezdni).
+const CARGO_SAG := 0.3
+
+
+## Skrzynia ładunkowa od dachu kabiny do `h` m nad jezdnią, od fotela do
+## tyłu bryły (lekka - aluminiowa, masa i środek masy bez zmian). 0 zdejmuje.
+func set_cargo(h: float) -> void:
+	cargo_h = h if h > 0.0 and style != "sedan" else 0.0
+	if cargo_h <= 0.0:
+		if _cargo:
+			_cargo.visible = false
+			_cargo_shape.disabled = true
+		return
+	if _cargo == null:
+		_cargo = MeshInstance3D.new()
+		_cargo.name = "Cargo"
+		_cargo.mesh = BoxMesh.new()
+		if _cargo_mat == null:
+			_cargo_mat = StandardMaterial3D.new()
+			_cargo_mat.albedo_color = Color(0.86, 0.87, 0.85)
+			_cargo_mat.roughness = 0.6
+		_cargo.material_override = _cargo_mat
+		add_child(_cargo)
+		_cargo_shape = CollisionShape3D.new()
+		_cargo_shape.name = "CargoShape"
+		_cargo_shape.shape = BoxShape3D.new()
+		add_child(_cargo_shape)
+	var a: AABB = (_style_data(style)["body"] as Mesh).get_aabb()
+	var road := -(rest_length * (1.0 - CARGO_SAG) + wheel_radius)
+	var y0 := a.end.y - 0.35
+	var y1 := maxf(road + cargo_h, y0 + 0.3)
+	var z0 := float((CarStyles.STYLES[style]["seat"] as Vector3).z) + 0.5
+	var size := Vector3(a.size.x * 1.02, y1 - y0, a.end.z - z0)
+	var pos := Vector3(0.0, (y0 + y1) * 0.5, (z0 + a.end.z) * 0.5)
+	(_cargo.mesh as BoxMesh).size = size
+	_cargo.position = pos
+	_cargo.visible = true
+	(_cargo_shape.shape as BoxShape3D).size = size
+	_cargo_shape.position = pos
+	_cargo_shape.disabled = false

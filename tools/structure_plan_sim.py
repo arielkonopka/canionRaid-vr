@@ -30,7 +30,7 @@ VC_MIN = 80.0
 MIN_PIECE = 150.0         # najkrótszy kawałek profilu (łuk pionowy musi się zmieścić)
 LEAD = 70.0               # poziomo przed i za płaską budowlą (> połowa łuku 2%)
 CLEAR_RAIL = 6.5          # prześwit pod wiaduktem [m] (pułapka 7: niski)
-CLEAR_RAIL_LOW = 4.4
+CLEAR_TRAP = [4.6, 4.4, 4.2, 4.0]   # pułapka 7: niski wg poziomu (TrapPlan.CLEAR)
 TUNNEL_COVER = [30.0, 60.0, 90.0, 140.0]   # góra nad tunelem wg s_param & 3
 PIER_STEP = {2: 45.0, 6: 55.0}
 PIER_MIN = 3.0            # niższy filar = przyczółek, nie stawiamy
@@ -132,7 +132,7 @@ class StructurePlan:
             river = LEN[2][ln]
             z.update(river=river, clear=8.0 + 3.0 * p, length=river + 2 * BRIDGE_BANK)
         elif st == 3:
-            z.update(length=LEN[3][ln], clear=CLEAR_RAIL_LOW if seg["trap"] == 7 else CLEAR_RAIL,
+            z.update(length=LEN[3][ln], clear=CLEAR_TRAP[seg["trap_level"]] if seg["trap"] == 7 else CLEAR_RAIL,
                      train=p & 3, freight=bool(p & 4))
         elif st == 1:
             z.update(length=LEN[1][ln], lit=(p & 3) != 1, curved=(p & 3) == 2,
