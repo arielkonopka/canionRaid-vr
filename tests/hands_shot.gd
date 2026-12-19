@@ -1,12 +1,18 @@
 extends SceneTree
-## Zrzuty kierownicy w powietrzu z dłońmi manekina (wymaga okna, bez gogli):
-## węzły-kontrolery w aim pose trzymanej na wieńcu (9:00 i 3:00: -Z do
-## przodu, +Y wzdłuż wieńca do góry, X w prawo kierownicy), pod nimi dłonie
-## z PlayerDummy.dummy_hand_transform - ta sama funkcja co w grze.
-## Kierownica prosto i obrócona o 60° w prawo.
+## Zrzuty kierownicy w powietrzu z dłońmi manekina (wymaga okna, bez gogli).
+## Kontrolery (aim pose) stoją tam, gdzie trzyma je gracz w powietrzu -
+## POZA wieńcem: 8 cm bliżej kierowcy i 5 cm na zewnątrz wieńca (szare
+## kostki). Dłonie rysuje WheelHands - ta sama logika co w grze
+## (xr_main._hands_step): ręka z gripem na wieńcu w punkcie z rzutu
+## kontrolera, przyklejona do wieńca; ramiona manekina (PlayerDummy,
+## hand_poses) do wyświetlanych dłoni. Siatki dłoni pod pozą
+## z PlayerDummy.dummy_hand_transform.
+## Kierownica prosto i obrócona (ręce obrócone razem z nią).
 ## Kryterium (zgłoszenie użytkownika 2026-12-01 "chwyt od spodu"): kciuki
 ## u góry wieńca, kłykcie do przodu, wnętrza dłoni do środka koła, palce
 ## obejmują wieniec od zewnątrz i z przodu, nadgarstki od kierowcy.
+## Zgłoszenie 2026-12-19 "dłonie nigdy nie łapią kierownicy": wieniec
+## w dłoniach mimo kontrolerów obok, ramiona dochodzą do dłoni.
 ##   godot --xr-mode off --resolution 960x600 -s res://tests/hands_shot.gd -- KATALOG </dev/null
 
 var main
@@ -14,18 +20,28 @@ var car: StuntCar
 var cam: Camera3D
 var f := 0
 var out := "/tmp"
-var ctrl: Array[Node3D] = []
-## Promień osi wieńca sedana (stunt_car.gd, _ip_ring 0,188).
-const RIM_R := 0.188
+var hands: Array[Node3D] = []        # siatki dłoni (w wyświetlanej pozie)
+var marks: Array[Node3D] = []        # prawdziwe kontrolery (kostki)
+var pd: PlayerDummy
+var wh := WheelHands.new()
+var model := ""
+## Promień osi wieńca w studiu (jak sedan).
+const RIM_R := StuntCar.SEDAN_RIM_R
+## Kontroler względem wieńca: bliżej kierowcy i na zewnątrz [m].
+const CTRL_BACK := 0.08
+const CTRL_OUT := 0.05
 ## Klatki na ujęcie: tekstura viewportu pokazuje obraz z opóźnieniem (przy
 ## 12 klatkach zrzut łapał poprzednie ujęcie, okno w tle na Waylandzie).
 const HOLD := 40
-## [nazwa, kąt kierownicy, ujęcie]
+## [nazwa, kąt kierownicy, ujęcie(, model auta - domyślnie sedan)]
 ## Ujęcia "s_" - studio (bez auta, samo koło). _studio_setup chowa main
 ## i go nie przywraca, więc ujęcia studio muszą być na końcu listy (ujęcie
 ## z autem po studyjnym dałoby pustą scenę).
 const SHOTS := [["fotel_prosto", 0.0, "eye"], ["fotel_60", 60.0, "eye"], ["bok_60", 60.0, "side"],
-		["bok_prosto", 0.0, "side"],
+		["bok_prosto", 0.0, "side"], ["gora_prosto", 0.0, "top"],
+		["kombi_fotel_30", 30.0, "eye", "kombi"], ["kombi_bok", 0.0, "side", "kombi"],
+		["concept_fotel", 0.0, "eye", "concept"], ["concept_fotel_60", 60.0, "eye", "concept"],
+		["concept_gora", 0.0, "top", "concept"],
 		["studio_kierowca", 0.0, "s_driver"], ["studio_kierowca_60", 60.0, "s_driver"],
 		["studio_gora", 0.0, "s_top"], ["studio_przod", 0.0, "s_front"], ["studio_prawa", 0.0, "s_right"],
 		["studio_prawa_gora", 0.0, "s_right_top"], ["studio_prawa_kierowca", 0.0, "s_right_driver"],
@@ -49,15 +65,20 @@ func _initialize() -> void:
 	# StuntCar.STYLE_BODY_LAYER) - inaczej kamera stoi w jej wnętrzu.
 	cam.set_cull_mask_value(10, false)
 	root.add_child(cam)
+	var mm := StandardMaterial3D.new()
+	mm.albedo_color = Color(0.55, 0.55, 0.6)
 	for s in ["L", "R"]:
-		var c := Node3D.new()
-		c.name = "Ctrl" + s
-		root.add_child(c)
 		var mi := MeshInstance3D.new()
 		mi.mesh = load("res://models/dummy/dummy_hand_%s.obj" % s)
-		mi.transform = PlayerDummy.dummy_hand_transform(s)
-		c.add_child(mi)
-		ctrl.append(c)
+		root.add_child(mi)
+		hands.append(mi)
+		var mk := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.025, 0.025, 0.06)
+		bm.material = mm
+		mk.mesh = bm
+		root.add_child(mk)
+		marks.append(mk)
 
 
 func _process(_d: float) -> bool:
@@ -72,9 +93,23 @@ func _process(_d: float) -> bool:
 	var studio := str(sh[2]).begins_with("s_")
 	if studio and main.visible:
 		_studio_setup()
+	var m := "sedan" if sh.size() < 4 else str(sh[3])
+	if not studio and m != model:
+		model = m
+		if m == "concept":
+			car.set_body_model("concept")
+		else:
+			car.set_body_model("sedan")
+			car.apply_style(m)
+		car.set_cockpit_transparency(0.0)
+	if pd == null and not studio:
+		pd = PlayerDummy.new()
+		pd.setup(car, hands[0], hands[1])
+		pd.hand_poses.resize(2)
 	var c: Vector3
 	var r: Vector3
 	var u: Vector3
+	var rad := RIM_R
 	if studio:
 		c = STUDIO_C
 		r = Vector3.RIGHT
@@ -84,6 +119,7 @@ func _process(_d: float) -> bool:
 		c = fr[0]
 		r = fr[1]
 		u = fr[2]
+		rad = car.steering_rim_radius()
 		car.steering_wheel_deg = float(sh[1])
 		car._visual_step(0.0)
 	var ax := r.cross(u)                         # do kierowcy
@@ -92,11 +128,32 @@ func _process(_d: float) -> bool:
 	var uu := u * cos(th) + r * sin(th)
 	if studio:
 		_rim.global_transform = Transform3D(Basis(rr, ax, -uu), c)   # oś torusa (Y) = oś kolumny
+	# Kontrolery w powietrzu przy 9:00 i 3:00 (obróconych z kierownicą),
+	# poza wieńcem. Złapanie przy kierownicy prosto, potem obrót rąk razem
+	# z kierownicą - jak w grze (WheelHands przykleja dłonie do wieńca).
+	var cx: Array[Transform3D] = [Transform3D(), Transform3D()]
+	for pass_i in range(2):
+		var a0 := 0.0 if pass_i == 0 else th
+		var er := r * cos(a0) - u * sin(a0)
+		var eu := u * cos(a0) + r * sin(a0)
+		for k in range(2):
+			var side := -1.0 if k == 0 else 1.0
+			cx[k] = Transform3D(Basis(er, eu, ax), c + er * side * (rad + CTRL_OUT) + ax * CTRL_BACK)
+		if pass_i == 0:
+			wh.reset()
+			wh.step(cx, true, true, c, r, u, 0.0, rad, 0.05, 1.0)
+		wh.step(cx, true, true, c, r, u, rad_to_deg(a0), rad, 0.05, 1.0)
 	for k in range(2):
-		var side := -1.0 if k == 0 else 1.0
-		# Aim pose kontrolera trzymanego na wieńcu: -Z do przodu (od
-		# kierowcy), +Y wzdłuż wieńca do góry, X w prawo kierownicy.
-		ctrl[k].global_transform = Transform3D(Basis(rr, uu, ax), c + rr * side * RIM_R)
+		var s := "L" if k == 0 else "R"
+		hands[k].global_transform = wh.pose[k] * PlayerDummy.dummy_hand_transform(s)
+		marks[k].global_transform = cx[k]
+		marks[k].visible = true
+		if pd and not studio:
+			pd.hand_poses[k] = car.global_transform.affine_inverse() * wh.pose[k]
+	if pd:
+		pd.visible = not studio
+		if not studio:
+			pd.update(0.0, 0.0, 1.0)
 	cam.current = true
 	if studio:
 		cam.fov = 40.0
@@ -128,6 +185,8 @@ func _process(_d: float) -> bool:
 				_look(eye, c + u * 0.05, b.y)
 			"side":
 				_look(c + b.x * -0.9 + b.y * 0.25 + b.z * 0.1, c, b.y)
+			"top":
+				_look(c + b.y * 0.4 + b.z * 0.3, c, -b.z)
 	if (f - 60) % HOLD == HOLD - 2:
 		root.get_viewport().get_texture().get_image().save_png("%s/dlonie_%s.png" % [out, sh[0]])
 	return false

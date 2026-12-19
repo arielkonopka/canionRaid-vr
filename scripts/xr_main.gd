@@ -228,6 +228,7 @@ func _ready() -> void:
 		if PlayerDummy.available():
 			_player_dummy = PlayerDummy.new()
 			_player_dummy.setup(car, left_hand, right_hand)
+			_player_dummy.hand_poses.resize(2)
 	if _xr_ready:
 		right_hand.button_pressed.connect(_on_xr_button.bind(true))
 		left_hand.button_pressed.connect(_on_xr_button.bind(false))
@@ -557,34 +558,125 @@ func _update_haptics(delta: float) -> void:
 
 
 
+var _dummy_hands: Array[Node3D] = [null, null]
+var _dummy_hand_xf: Array[Transform3D] = [PlayerDummy.dummy_hand_transform("L"),
+		PlayerDummy.dummy_hand_transform("R")]
+var _dummy_on_ctrl: Array[bool] = [true, true]   # DummyHand w pozie spoczynkowej pod kontrolerem
+
+
 func _attach_dummy_hands() -> void:
-	for pair in [[left_hand, "L"], [right_hand, "R"]]:
-		var path := "res://models/dummy/dummy_hand_%s.obj" % pair[1]
+	for k in range(2):
+		var side := "L" if k == 0 else "R"
+		var path := "res://models/dummy/dummy_hand_%s.obj" % side
 		if not ResourceLoader.exists(path):
 			continue
 		var mi := MeshInstance3D.new()
 		mi.name = "DummyHand"
 		mi.mesh = load(path)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.transform = PlayerDummy.dummy_hand_transform(pair[1])
-		(pair[0] as Node3D).add_child(mi)
+		mi.transform = _dummy_hand_xf[k]
+		(left_hand if k == 0 else right_hand).add_child(mi)
+		_dummy_hands[k] = mi
+
+
+## Pozy kontrolerów w układzie auta, raz na krok fizyki (przed sterowaniem
+## i manekinem). W jeździe origin stoi sztywno na fotelu (_follow_car:
+## origin = auto interpolowane * seat), więc poza w aucie to seat * poza
+## względem origin - bez pozy auta. global_transform kontrolera w kroku
+## fizyki jest z pozy auta z ostatniej klatki obrazu, a auto już dalej:
+## ręce manekina mijały dłonie o v * (1/120 + 1/72) s (0,2-0,4 m przy
+## 108 km/h, tests/wheel_hands_test.gd) - "ręce się gubią ... znikają".
+var _ctrl_car: Array[Transform3D] = [Transform3D(), Transform3D()]
+func _track_controllers() -> void:
+	_ctrl_car[0] = _controller_in_car(left_hand)
+	_ctrl_car[1] = _controller_in_car(right_hand)
+
+
+func _controller_in_car(c: Node3D) -> Transform3D:
+	if _mode == Mode.DRIVE and race_state != Race.EXPLODING and race_state != Race.REPLAY \
+			and (_xr_ready or _cockpit_on_pc):
+		return car.seat.transform * c.transform
+	return car.global_transform.affine_inverse() * c.global_transform
+
+
+## Dłonie manekina przy kierownicy w powietrzu (WheelHands): ręka z gripem
+## rysowana na wieńcu, puszczona - na kontrolerze. Cel IK ramion z tych
+## samych póz (PlayerDummy.hand_poses) i te same pozy w zapisie powtórki.
+var _hands := WheelHands.new()
+func _hands_step(delta: float) -> void:
+	_hands.step(_ctrl_car, _grip_in[0] and _air_tick, _grip_in[1] and _air_tick,
+			_rim_c, _rim_r, _rim_u, car.steering_wheel_deg, _rim_radius,
+			_air.min_radius, delta, _air_tick)
+	if _player_dummy and _player_dummy.hand_poses.size() == 2:
+		_player_dummy.hand_poses[0] = _hands.pose[0]
+		_player_dummy.hand_poses[1] = _hands.pose[1]
+
+
+## Siatki dłoni co klatkę obrazu (po _follow_car): na wieńcu w pozie
+## z interpolowanego auta - tak jak rysuje się manekin i kierownica.
+## Dłoń na kontrolerze zostaje zwykłym dzieckiem kontrolera.
+func _hands_render() -> void:
+	var replay := race_state == Race.REPLAY      # dłonie przy obserwatorze
+	var car_xf := Transform3D()
+	var have_xf := false
+	for k in range(2):
+		var mi := _dummy_hands[k]
+		if mi == null:
+			continue
+		if replay or _hands.on_controller(k):
+			if not _dummy_on_ctrl[k]:
+				mi.transform = _dummy_hand_xf[k]
+				_dummy_on_ctrl[k] = true
+			continue
+		if not have_xf:
+			car_xf = car.get_global_transform_interpolated()
+			have_xf = true
+		_dummy_on_ctrl[k] = false
+		var c: Node3D = left_hand if k == 0 else right_hand
+		mi.global_transform = car_xf * _hands.pose_for(k, _controller_in_car(c)) * _dummy_hand_xf[k]
 
 
 ## Kierownica w powietrzu (użytkownik 2026-11-12: "dłonie w powietrzu, jako
 ## alternatywne sterowanie"): AirWheel z pozycji kontrolerów i gripów,
 ## wieniec w kokpicie obraca się 1:1.
 var _air := AirWheel.new()
+var _grip_in: Array[bool] = [false, false]   # gripy (> 0,5) z tego kroku
+var _air_in := [[Vector3.ZERO, false], [Vector3.ZERO, false]]
+## Wieniec w układzie auta (z tego kroku, gdy _air_tick).
+var _air_tick := false
+var _rim_c := Vector3.ZERO
+var _rim_r := Vector3.RIGHT
+var _rim_u := Vector3.UP
+var _rim_radius := StuntCar.SEDAN_RIM_R
 func _air_wheel_steer(gs: Node) -> float:
+	_grip_in[0] = left_hand.get_float("grip") > 0.5
+	_grip_in[1] = right_hand.get_float("grip") > 0.5
+	return _air_wheel_from(float(gs.wheel_range), get_physics_process_delta_time())
+
+
+## Rdzeń kierownicy w powietrzu: gripy z _grip_in, kontrolery z _ctrl_car.
+## Wszystko w układzie auta (AirWheel nie zależy od układu) - w świecie
+## pozycje kontrolerów były z pozy auta z poprzedniej klatki obrazu, co
+## przy jednej ręce (kąt wokół środka wieńca) dawało w jeździe fałszywe
+## przyrosty kąta.
+func _air_wheel_from(half_range: float, delta: float) -> float:
 	var fr: Array = car.steering_frame()
 	if fr.is_empty():
 		# Auto bez kierownicy w kokpicie (nie powinno się zdarzyć) - drążek
 		# zamiast cichego "nie skręca" (przegląd PR #73).
 		car.steering_wheel_deg = NAN
 		return _stick_curve(right_hand.get_vector2("primary").x)
-	_air.half_range = float(gs.wheel_range)
-	var hands := [[left_hand.global_position, left_hand.get_float("grip") > 0.5],
-			[right_hand.global_position, right_hand.get_float("grip") > 0.5]]
-	var s := _air.update(hands, fr[0], fr[1], fr[2], get_physics_process_delta_time())
+	var inv := car.global_transform.affine_inverse()
+	_rim_c = inv * (fr[0] as Vector3)
+	_rim_r = inv.basis * (fr[1] as Vector3)
+	_rim_u = inv.basis * (fr[2] as Vector3)
+	_rim_radius = car.steering_rim_radius()
+	_air_tick = true
+	_air.half_range = half_range
+	for k in range(2):
+		_air_in[k][0] = _ctrl_car[k].origin
+		_air_in[k][1] = _grip_in[k]
+	var s := _air.update(_air_in, _rim_c, _rim_r, _rim_u, delta)
 	car.steering_wheel_deg = _air.angle
 	return s
 
@@ -732,6 +824,8 @@ func _physics_process(delta: float) -> void:
 	# na prostej, 2026-11-11 - hipoteza chmury).
 	if _endless:
 		_keep_track_ahead(delta)
+	_air_tick = false
+	_track_controllers()
 	if _mode == Mode.DRIVE and not Bench.active():
 		_read_drive_input()
 	else:
@@ -742,6 +836,7 @@ func _physics_process(delta: float) -> void:
 	_grace_t = maxf(_grace_t - delta, 0.0)
 	if _xr_ready:
 		_update_haptics(delta)
+	_hands_step(delta)
 	if _player_dummy:
 		_player_dummy.update(car.throttle, car.brake, delta, car.clutch_pedal())
 	_watch_incident(delta)
@@ -2602,6 +2697,7 @@ func _process(delta: float) -> void:
 		_follow_car(delta)
 	else:
 		_fly(delta)
+	_hands_render()
 	var th := Time.get_ticks_usec()
 	if _track_hud and race_state != Race.REPLAY:
 		_track_hud.refresh(delta, car.get_global_transform_interpolated(),
@@ -3191,9 +3287,10 @@ func _record_replay() -> void:
 	f[ReplayRecorder.I_WHEEL_DEG] = car.steering_wheel_deg
 	f[ReplayRecorder.I_THROTTLE] = car.throttle
 	f[ReplayRecorder.I_BRAKE] = car.brake
-	var inv := xf.affine_inverse()
-	_put_xf(f, ReplayRecorder.I_CTRL_L, inv * left_hand.global_transform)
-	_put_xf(f, ReplayRecorder.I_CTRL_R, inv * right_hand.global_transform)
+	# Wyświetlane pozy dłoni (na wieńcu przy kierownicy w powietrzu), już
+	# w układzie auta - powtórka pokazuje to, co widział gracz.
+	_put_xf(f, ReplayRecorder.I_CTRL_L, _hands.pose[0])
+	_put_xf(f, ReplayRecorder.I_CTRL_R, _hands.pose[1])
 	f[ReplayRecorder.I_RPM] = car.engine_rpm
 	f[ReplayRecorder.I_GAS] = car.throttle
 	f[ReplayRecorder.I_HIT] = _rec_hit
@@ -3328,7 +3425,10 @@ func _apply_replay_frame(rec_dt := 0.0) -> void:
 	car.brake = fr[ReplayRecorder.I_BRAKE]
 	car.engine_rpm = fr[ReplayRecorder.I_RPM]
 	if _player_dummy:
-		_player_dummy.replay_hands = [_get_xf(fr, ReplayRecorder.I_CTRL_L), _get_xf(fr, ReplayRecorder.I_CTRL_R)]
+		if _player_dummy.replay_hands.size() != 2:
+			_player_dummy.replay_hands.resize(2)
+		_player_dummy.replay_hands[0] = _get_xf(fr, ReplayRecorder.I_CTRL_L)
+		_player_dummy.replay_hands[1] = _get_xf(fr, ReplayRecorder.I_CTRL_R)
 		_player_dummy.update(car.throttle, car.brake, get_physics_process_delta_time())
 	var others := _rec.others_at(_rp_t)
 	# Auto nieobecne w tej chwili zapisu (dalej niż 120 m, w puli) - ukryte.
@@ -3563,6 +3663,7 @@ func _respawn() -> void:
 		_last_safe_dist = d
 		track.update_progress(d)
 	_air.reset()
+	_hands.reset()
 	_air_reverse = false
 	car.place(xf)
 	_fallen_time = 0.0
