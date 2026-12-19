@@ -90,6 +90,10 @@ var _boxes: Array = []
 func add_collision() -> void:
 	_body = AnimatableBody3D.new()
 	_body.name = "TrainBody"
+	# sync_to_physics śledzi tylko WŁASNĄ (lokalną) transformację - ciało
+	# przesuwane przez rodzica (translate węzła) zostawało w miejscu
+	# wypuszczenia, auto przejeżdżało przez skład.
+	_body.sync_to_physics = false
 	_body.set_meta("surface", "metal")
 	_body.set_meta("grip", 0.5)
 	_body.set_meta("train", true)

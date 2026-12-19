@@ -1133,6 +1133,11 @@ func _xing_free(p: float, d0: float) -> bool:
 		main.car.process_physics_priority = 10
 		main.add_child(drv)
 		free_vin = main.car.speed * 3.6
+		# Uderzenie w skład: szybkie auto zgłasza je jako "CCD" w last_hit,
+		# więc z sygnału kontaktu (contact_monitor auta).
+		main.car.body_entered.connect(func(b: Node):
+			if b.name == "TrainBody":
+				xing_hit = true)
 	main._grace_t = 1.0
 	for b in main._bots:
 		main.car.add_collision_exception_with(b)
