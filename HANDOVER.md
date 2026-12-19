@@ -4,7 +4,7 @@ Dokument przekazania dla agenta, który nie pamięta wcześniejszych sesji.
 Ma wystarczyć, żeby od razu kontynuować pracę. Zasady utrzymywania
 dokumentu są w `CLAUDE.md`.
 
-Ostatnia aktualizacja: 2026-12-19 (etap 4a krok 3: pułapki 6, 7, 10, 11, przegląd PR #116; etap 4a zamknięty)
+Ostatnia aktualizacja: 2026-12-19 (zlecenia z chmury: zła jezdnia, wsteczny przy kierownicy w powietrzu, dłonie manekina)
 
 ---
 
@@ -278,6 +278,20 @@ zawiera tylko notę, pełny tekst trzeba dograć).
     `car.dedicated_reverse` / `reverse_request`: w goglach bez
     "hamulec na postoju = wsteczny" i bez zamiany pedałów na R;
     klawiatura/pad po staremu. Test: `tests/reverse_test.gd`.
+  - **Wsteczny przy kierownicy w powietrzu** (zlecenie chmury, zrobione
+    2026-12-19): obie ręce są na wieńcu, więc grip nie wchodzi w grę.
+    Automat: prawy drążek w dół przy v < 2 m/s (albo już na R) ustawia
+    zatrzask `_air_reverse` - R wchodzi po zatrzymaniu, okienko biegu
+    miga R/A1, dopóki nie wejdzie; w górę = jazda. Przy szybszej jeździe
+    drążek zmienia biegi jak dawniej. Zatrzask kasuje się sam powyżej
+    4 m/s do przodu (próg agenta, pytanie w sekcji 9), przy odrodzeniu,
+    dźwigu, restarcie odcinka i wyjściu z trybu. Impuls wibracji prawej
+    ręki przy zmianie. W tym trybie **nie ma już "hamulec na postoju =
+    R"** (`dedicated_reverse = true`). Warunek "v < 2" jest ze znakiem
+    (auto toczące się szybko do tyłu też ustawia zatrzask - świadomie).
+    Manual: drążek 1 -> N -> R jak wcześniej. `StuntCar.pedals_swapped()`
+    wspólne dla napędu, hamulców, świateł stop i dźwięku (wcześniej
+    dźwięk i stopy szły za gazem na R). Test: `tests/air_reverse_test.gd`.
   - Ustawienia gracza na goglach zostają z poprzednich wersji - migracja
     `SETTINGS_VERSION` 2 przestawia stary wybór "endless" na wąwóz.
 - **Znaki i boty - zrobione (2026-11-07, sesja 2, koniec):**
@@ -944,6 +958,20 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   samych miejscach) rozwiązywać sumą obu stron; potem sprawdzić
   zdublowane `var` (objaw: "Variable "calm_n" has the same name as a
   previously declared variable", każdy przypadek kończy się w 0 s).
+- **Siatki dłoni manekina (`models/dummy/hand_*.obj`) nie są w osiach
+  kontrolera** - podwójna zamiana osi przy eksporcie OBJ z Blendera
+  ((x,y,z) -> (x,z,-y)). W siatce: palce -Y, wnętrze dłoni -Z, nadgarstek
+  +Y; lewa = lustro prawej. Objaw: dłonie trzymają wieniec "od spodu".
+  Naprawia to `PlayerDummy.dummy_hand_transform(side)` (jedna funkcja dla
+  gry, celu IK i zrzutów). Po ponownym eksporcie zmienić razem: obrót,
+  `MESH_WRIST` i `HAND_OFFSET`.
+- **Zrzuty z okna (Wayland)**: ujęcie zapisane po 12-15 klatkach pokazuje
+  poprzednie ujęcie - trzymać 40 klatek (`HOLD` w `hands_shot.gd`).
+  Kamera w fotelu bez `set_cull_mask_value(10, false)` stoi w bryle auta
+  z epoki - objaw: cały kadr brązowy.
+- **Nowe ciało kolizji widać w zapytaniach promieniem dopiero po kroku
+  fizyki** - test sprawdzający barierę zaraz po jej powrocie dostaje
+  "brak kolizji". `wrong_side_test` sprawdza 3 klatki później.
 
 ## 4. Struktura plików
 
@@ -1918,6 +1946,31 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   Y krótko ograniczenie skrętu (gogle); TCS też T (PC), Back (pad).
   Y przytrzymany 0,8 s = centrowanie widoku. Zmiana zapisuje się
   w `GameSettings`. Pełne sterowanie w README.
+- **Zła jezdnia** (`scripts/wrong_side.gd`, `WrongSide`; zlecenie chmury
+  `2026-11-17-zla-jezdnia-decyzja`, zrobione 2026-12-19): auto gracza za
+  osią pasa rozdziału, ≥3 koła na ziemi, w pionie, przez 1 s (nie pod
+  dachem, tylko autostrada) -> bariera środkowa od -100 do +200 m (po
+  kierunku jazdy) miga 1 s na żółto (z kolizją), potem w 1,2 s opada
+  0,95 m pod trawę bez kolizji. Wraca po 20 s albo 1,5 s po powrocie
+  gracza na naszą jezdnię - nie wraca, póki ktokolwiek jest < 3 m od osi
+  przerwy, a 20 s nie biegnie, póki gracz stoi pod prąd do 50 m od niej
+  (decyzja agenta). Nowa przerwa jest przycinana do już otwartych (nie
+  nakładają się). Pomost wąskiego mostu (pułapka 10) się nie otwiera.
+  HUD "ZŁA JEZDNIA >>>" (strzałka w stronę naszej jezdni). Bez kary, bez
+  stałych przejazdów, boty bez zmian.
+  - Bariera środkowa ma osobną siatkę na kawałek (`MedianBarrier`)
+    i kolizję w blokach po 100 m (`HighwayBarriersMedian<n>`): pełna
+    przebudowa naraz kosztowała 6-11 ms. Budowa i przebudowy idą z kolejki,
+    jedna praca na klatkę (0,3-2,2 ms na PC; Perf "zla_jezdnia", Quest
+    niezmierzony). Szwy bloków nie dają skoków przy szorowaniu (sprawdzone).
+  - Dystans: przyrost `_max_dist` zebrany pod prąd idzie do `_wrong_dist`;
+    wynik, HUD, rekord i ekran końca używają `score_dist()`.
+  - **Zmiana zachowania**: na autostradzie granica "poza trasą" po lewej
+    jest za zewnętrzną barierą jezdni z naprzeciwka - wcześniej dalszy pas
+    tej jezdni dawał "upadek" po 1,5 s (także na zamkniętych jezdniach
+    1+1/2+1/robót).
+  - Test `tests/wrong_side_test.gd` (bez `_physics_process` sceny, więc
+    bez botów i aut z naprzeciwka; respawn/dźwig pod prąd niepokryte).
 
 ### Ekran tytułowy (`title.gd`) i ustawienia (`game_settings.gd`)
 - `GameSettings.OPTIONS`: lista opcji `{key, group, label, values, names,
@@ -2790,7 +2843,24 @@ nie - komfort VR i wydajność na Queście ocenia użytkownik.
   `feud_play`, `extremist_play`, `horn_control` OK; `drive_test` 95 x
   soft/sport/stiff x auto/manual 24,00-24,17 (bez zmian).
 
-## 8. Kolejka zadań
+- **Zlecenia z chmury (2026-12-19)**: zła jezdnia, wsteczny przy
+  kierownicy w powietrzu, dłonie manekina "od spodu" - workflow: każde
+  w worktree, przegląd, poprawki; scalone `git merge` (gałęzie wyszły od
+  origin/boty-szal-tekstury, bez konfliktów). Przegląd znalazł i naprawiono:
+  nakładające się przerwy w barierze (bariera wracała z kolizją w otwartym
+  odcinku), otwieranie bariery na pomoście wąskiego mostu, napis
+  "ZŁA JEZDNIA" na ekranie końca, alokacje co klatkę, synchroniczną budowę
+  (teraz kolejka); test zatrzasku sprawdzał martwą gałąź; nieaktualny
+  nagłówek przycisków w `xr_main.gd`. Nowe testy w `./quest.sh test`:
+  `wrong_side_test`, `air_reverse_test`. Testy na końcu (2026-12-19):
+  `./quest.sh test` OK; `trap_drive_test` wszystkie 11 OK;
+  `structure_drive_test` 7 OK; `section_drive_test` domyślny, zwezenie,
+  roboty, jedna, dwa, trzy OK; `segment_event`, `oncoming_play`,
+  `feud_play`, `extremist_play`, `horn_control`, `bot_rage`,
+  `air_wheel_scene`, `title_test`, `respawn_test` (0,00 rad/s) OK;
+  `drive_test` 95 x soft/sport/stiff x auto/manual 24,00-24,17 (bez zmian).
+
+## 8. Kolejka zadań Kolejka zadań
 
 Kolejność to kolejność próśb użytkownika; zapytaj, od czego zacząć.
 
@@ -2808,8 +2878,8 @@ zrobiony (2026-12-19, sekcja 5 "Pułapki"). 4b (8 przejazd kolejowy) i 4c
 jezdnia zbiorcza w poszerzonej wstędze; `TRAP_SECTION` {2..5: 5};
 pociąg 50/70/85/100% wg poziomu; garb odrywający tylko na poziomach 2-3;
 nowe: odsłonięty koniec bariery, zalewany przepust (wariant 12 +
-WeatherPlan), wysepka na szybkiej 1+1 (wariant 9) - po 4c. Najpierw
-jednak zlecenia niżej (zła jezdnia, wsteczny, dłonie).
+WeatherPlan), wysepka na szybkiej 1+1 (wariant 9) - po 4c. Zlecenia
+zła jezdnia, wsteczny, dłonie zrobione 2026-12-19 (sekcja 7) - teraz 4b.
 Drobiazgi po przeglądach 4a (nieblokujące): korek - test tylko drukuje
 liczbę aut rozładowanych za zatorem (0 na trasie 288), nie sprawdza;
 czas pełzania i liczba aut przy `EVENT_BOT_CAP` do oceny w goglach;
@@ -2820,14 +2890,14 @@ testu znoszenia mały (8,1 cm przy progu 5 cm); bot - `head_err`
 w `bot_driver.gd` liczony 3D `signed_angle_to` (krzywizna już w
 poziomie); nieaktualny komentarz "liniowa na skosach" w
 `highway_generator.gd` (most: smoothstep).
-**Nowe zlecenia z chmury (2026-11-17 - 2026-12-01, przyjęte 2026-12-18,
-jeszcze nie zrobione)**: inbox `zla-jezdnia-decyzja` (bariera między
-jezdniami znika na jakiś czas, gdy gracz jest na złej jezdni; dystans nie
-rośnie), `wsteczny-powietrzna-kierownica` (kierownica w powietrzu:
-wsteczny drążkiem przez `dedicated_reverse`; błąd `car_audio.gd` na R),
-`dlonie-chwyt-od-spodu` (siatki dłoni obrócone o 90° - podwójna zamiana
-osi przy eksporcie OBJ; obrót `Basis` pod kontrolerem), `pr116-scalony`
-(uwagi do pułapek, sekcja 5 "Pułapki").
+**Do oceny w goglach (zlecenia 2026-12-19)**: chwyt dłoni (kciuki
+u góry, palce z przodu wieńca; przesunięcie `HAND_OFFSET`, przechył
+`HAND_ROLL_DEG`), wsteczny drążkiem przy kierownicy w powietrzu, zła
+jezdnia (czasy 1 s / 20 s, zasięg -100/+200 m, miganie; koszt Perf
+"zla_jezdnia" na Queście). Zrzuty dłoni z PC:
+`/home/c/tmp/claude01/dlonie/renders/`. Drobiazg: `reverse_test`
+ustawia 40 km/h po `place()` i ta prędkość się zeruje - faza "R przy
+40 km/h" nic nie sprawdza.
 Zrzuty w `structure_drive_test` mylą ujęcia (kamera nie tam, gdzie
 nazwa) - do poprawy. Pas dla wolnych (bez znaku zapowiedzi - do
 rozważenia), łuk w tunelu i lampy dwururowego tunelu w wąwozie zrobione.
@@ -2875,10 +2945,11 @@ za nasyp (wybuch, skocznia w bok) spada przez teren - wtedy poszerzyć
    kontrolerów i gripów, środek i płaszczyzna z `StuntCar.steering_frame()`:
    w prawo = X kolumny, w górę = -Z kolumny), wieniec w kokpicie 1:1
    (`StuntCar.steering_wheel_deg`), reset przy odrodzeniu. Ręczny: lewy
-   drążek w dół; wsteczny: hamulec na postoju; biegi: prawy drążek.
-   Dłonie manekina na kontrolerach w VR (`_attach_dummy_hands`, siatki
-   z `tools/prepare_dummy_hands.py`: palce zgięte w chwyt, -Z = do kłykci,
-   +Y = kciuk). Test `air_wheel_scene_test` (osie, znak, wieniec 1:1).
+   drążek w dół; wsteczny: zatrzask prawym drążkiem (sekcja 2); biegi:
+   prawy drążek. Dłonie manekina na kontrolerach w VR
+   (`_attach_dummy_hands`, siatki z `tools/prepare_dummy_hands.py`, obrót
+   `PlayerDummy.dummy_hand_transform` - sekcja 3; `HAND_OFFSET` 3,2 cm na
+   zewnątrz i do tyłu, `HAND_ROLL_DEG` 0, nadgarstek IK z `wrist_local`). Test `air_wheel_scene_test` (osie, znak, wieniec 1:1).
    **Niesprawdzone w goglach** (użytkownik z migreną): ułożenie dłoni,
    czy kierunek obrotu się zgadza, czułość.
    **Cały manekin gracza (2026-11-12, "rendery super!")**: `PlayerDummy`
@@ -3193,11 +3264,16 @@ Propozycje (do uzgodnienia):
   Etap 4 pułapki - rozpoznanie i prośba o zlecenie (zakres, poziomy,
   niski wiadukt, boczny wiatr). Do odpowiedzi: porządki.
 
-- (2026-11-15, do chmury: `docs/agent/outbox/2026-11-15-zla-jezdnia-pytanie.md`)
-  Auto po koziołkowaniu ląduje na jezdni z naprzeciwka i nie ma jak wrócić
-  (bariera ciągła, żadna reguła upadku się nie włącza). Propozycje: A -
-  druga jezdnia = utrata życia, B - przejazdy awaryjne co ~2 km, C - oba
-  (rekomendacja). Czekam na odpowiedź.
+- (2026-12-19) Wsteczny przy kierownicy w powietrzu: (1) w automacie
+  nie działa już "hamulec na postoju = R", tylko drążek - zostawić?
+  (2) zatrzask R kasuje się sam przy jeździe do przodu > 4 m/s (próg
+  agenta) - zostawić? (3) okienko biegu miga R/A1 do zatrzymania (też
+  przy gripie w trybie drążkowym) - pasuje?
+
+- (2026-12-19) Zła jezdnia: bariera nie wraca, póki gracz stoi pod prąd
+  przy przerwie (decyzja agenta) - w porządku? Na jezdni z naprzeciwka
+  nic nie chroni przed autami z naprzeciwka "na szynie" (spec tego nie
+  zamawiał).
 
 - (2026-11-09) Czy przy "nie rusza pod górę" bak był pusty i gdzie to
   było (zwykły podjazd / rozbieg skoczni / po dźwigu)? (Zużycie:

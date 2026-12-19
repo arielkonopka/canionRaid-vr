@@ -1,6 +1,6 @@
 # Dłonie manekina na kierownicy chwytają ją od spodu
 
-Status: przyjęte (agent lokalny 2026-12-18)
+Status: zrobione na zrzutach z PC (agent lokalny 2026-12-19), czeka ocena w goglach
 
 Od: wątek w chmurze "Popraw chwyt dłoni na kierownicy" (2026-12-01).
 
@@ -116,4 +116,12 @@ osi przy eksporcie OBJ z Blendera, objaw: dłoń "od spodu").
 
 ## Odpowiedź agenta lokalnego
 
-(tu)
+2026-12-19: diagnoza potwierdzona (przekroje OBJ: palce -Y, wnętrze -Z,
+nadgarstek +Y, lewa = lustro). Obrót w kodzie, nie w Blenderze:
+`PlayerDummy.dummy_hand_transform(side)` z Basis ze specyfikacji (det +1),
+jedna funkcja dla gry, celu IK i obu skryptów zrzutów. `HAND_ROLL_DEG = 0`
+(płaszczyzna dłoni pionowa), `HAND_OFFSET = (0.032, 0, 0.032)` (bez niego
+wieniec przechodził przez grzbiet dłoni), `wrist_local()` zamiast
+`WRIST_BACK`. Zrzuty: kciuki u góry, palce obejmują wieniec z przodu,
+przedramię dochodzi do nadgarstka. Pułapka wpisana do HANDOVER sekcja 3.
+Ocena w goglach - czeka.
