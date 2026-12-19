@@ -2248,8 +2248,6 @@ func _build_highway() -> void:
 	_adopt(omi)
 	_build_road_collision(opp_faces)
 
-	var concrete := SurfaceTool.new()
-	concrete.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var metal := SurfaceTool.new()
 	metal.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var grass := SurfaceTool.new()
@@ -2262,6 +2260,10 @@ func _build_highway() -> void:
 	# płaszczyznę kolizji na najniższym terenie (ta zostaje jako siatka).
 	var terrain := PackedVector3Array()
 	var prev := {}
+	_median_segs.clear()
+	_median_blocks.clear()
+	_median_bodies.clear()
+	_median_mi = null
 	var idxs := range(0, _samples.size(), 2)
 	if idxs[-1] != _samples.size() - 1:
 		idxs.append(_samples.size() - 1)
@@ -2288,6 +2290,7 @@ func _build_highway() -> void:
 		var h_r := maxf(out_r.y - ty, 0.0)
 		var h_l := maxf(out_l.y - ty, 0.0)
 		var p := {
+			"d": float(smp["dist"]),
 			# Bariera betonowa (New Jersey): podstawa 0,6 m, góra 0,2 m, 0,85 m.
 			"jb_l0": mid - rh * 0.3, "jb_l1": mid - rh * 0.1 + Vector3.UP * 0.85,
 			"jb_r0": mid + rh * 0.3, "jb_r1": mid + rh * 0.1 + Vector3.UP * 0.85,
@@ -2316,9 +2319,7 @@ func _build_highway() -> void:
 		var in_city := hwy_plan != null and not hwy_plan.city_at(float(smp["dist"])).is_empty()
 		if not prev.is_empty() and in_city:
 			var q2 := prev
-			_quad_facing(concrete, faces, q2["jb_l0"], p["jb_l0"], p["jb_l1"], q2["jb_l1"], -rh)
-			_quad_facing(concrete, faces, q2["jb_r0"], p["jb_r0"], p["jb_r1"], q2["jb_r1"], rh)
-			_quad_facing(concrete, faces, q2["jb_l1"], p["jb_l1"], p["jb_r1"], q2["jb_r1"], Vector3.UP)
+			_median_seg(q2, p, rh)
 			_quad_facing(grass, faces, q2["md_r"], p["md_r"], p["md_l"], q2["md_l"], Vector3.UP)
 		elif not prev.is_empty() and hwy_structures and int(hwy_structures.zone_at(float(smp["dist"])).get("structure", 0)) == 1:
 			# Tunel (3b): bez barier, pasa rozdziału i nasypu - jezdnie w rurach.
@@ -2327,9 +2328,7 @@ func _build_highway() -> void:
 			var q := prev
 			# Przerwa w barierce: przejazd aut z naprzeciwka na roboty (2b).
 			if not (hwy_sections and hwy_sections.median_gap(float(smp["dist"]))):
-				_quad_facing(concrete, faces, q["jb_l0"], p["jb_l0"], p["jb_l1"], q["jb_l1"], -rh)
-				_quad_facing(concrete, faces, q["jb_r0"], p["jb_r0"], p["jb_r1"], q["jb_r1"], rh)
-				_quad_facing(concrete, faces, q["jb_l1"], p["jb_l1"], p["jb_r1"], q["jb_r1"], Vector3.UP)
+				_median_seg(q, p, rh)
 			# Pas rozdziału i pobocza z kolizją (przegląd PR #7: bez niej auto
 			# zepchnięte ~0,5 m za krawędź spadało pod nasyp); nasyp w "terrain".
 			_quad_facing(grass, faces, q["md_r"], p["md_r"], p["md_l"], q["md_l"], Vector3.UP)
@@ -2362,14 +2361,11 @@ func _build_highway() -> void:
 					terrain.append_array(_quad_faces(q["el1"], p["el1"], p["tl"], q["tl"]))
 			none.clear()
 		prev = p
-	concrete.generate_normals()
-	concrete.set_material(_concrete_material())
 	metal.generate_normals()
 	metal.set_material(_metal_material())
 	grass.generate_normals()
 	grass.set_material(_grass_material())
-	var mesh := concrete.commit()
-	metal.commit(mesh)
+	var mesh := metal.commit()
 	grass.commit(mesh)
 	var mi := MeshInstance3D.new()
 	mi.name = "HighwaySides"
@@ -2377,6 +2373,210 @@ func _build_highway() -> void:
 	_adopt(mi)
 	_collision_body("HighwayBarriers", faces, "rock", 0.55)
 	_collision_body("HighwayTerrain", terrain, "grass", 0.45)
+	_build_median_barrier()
+
+
+# --------------------------------------------------------------------------
+# Bariera w pasie rozdziału - osobna siatka i kolizja, żeby dało się ją
+# chwilowo otworzyć (auto gracza na złej jezdni, WrongSide; decyzja
+# użytkownika 2026-11-17, inbox zla-jezdnia-decyzja).
+# --------------------------------------------------------------------------
+
+## Kawałki bariery: [d początku, d końca, 8 punktów (lewa/prawa ściana,
+## dół i góra na obu końcach), rh, trójkąty, normalne]. Stałe przerwy (roboty, median_gap)
+## i tunele nie mają kawałków.
+var _median_segs: Array = []
+## Chwilowo otwarte zakresy dystansu (Vector2 d0, d1) - bez siatki i kolizji.
+var _median_open: Array[Vector2] = []
+## Kolizja w blokach po MEDIAN_BLOCK m (przy otwarciu przebudowa tylko
+## bloków w zakresie); siatka jedna na kawałek (jedno wywołanie rysowania),
+## z tablic bez SurfaceTool.generate_normals - otwarcie luki to
+## przebudowa siatki ~800 kawałków (z SurfaceTool 6 ms na PC, teraz ~1 ms).
+const MEDIAN_BLOCK := 100.0
+var _median_blocks: Array = []        # blok -> PackedInt32Array indeksów kawałków
+var _median_bodies: Array = []        # blok -> StaticBody3D albo null
+var _median_mi: MeshInstance3D
+
+
+func _median_seg(q: Dictionary, p: Dictionary, rh: Vector3) -> void:
+	var seg := [float(q["d"]), float(p["d"]), PackedVector3Array([
+		q["jb_l0"], p["jb_l0"], p["jb_l1"], q["jb_l1"],
+		q["jb_r0"], p["jb_r0"], p["jb_r1"], q["jb_r1"]]), rh]
+	# Trójkąty od razu (przebudowa przy otwarciu luki tylko je skleja).
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	_median_tris(verts, normals, seg)
+	seg.append(verts)
+	seg.append(normals)
+	_median_segs.append(seg)
+
+
+func _median_seg_open(seg: Array) -> bool:
+	for r in _median_open:
+		if float(seg[1]) > r.x and float(seg[0]) < r.y:
+			return true
+	return false
+
+
+## Trójkąty kawałka bariery `seg` (te same wierzchołki dla siatki i kolizji;
+## przód zgodnie z ruchem wskazówek zegara jak w _quad_facing).
+func _median_tris(verts: PackedVector3Array, normals: PackedVector3Array, seg: Array) -> void:
+	var v: PackedVector3Array = seg[2]
+	var rh: Vector3 = seg[3]
+	for qd in [[v[0], v[1], v[2], v[3], -rh], [v[4], v[5], v[6], v[7], rh], [v[3], v[2], v[6], v[7], Vector3.UP]]:
+		var p0: Vector3 = qd[0]
+		var p1: Vector3 = qd[1]
+		var p2: Vector3 = qd[2]
+		var p3: Vector3 = qd[3]
+		var fc: Vector3 = qd[4]
+		var n := (p2 - p0).cross(p1 - p0)
+		if n.dot(fc) < 0.0:
+			var t := p1
+			p1 = p3
+			p3 = t
+		var nn := (p1 - p0).cross(p2 - p0).normalized()
+		if nn.dot(fc) < 0.0:
+			nn = -nn
+		verts.append_array(PackedVector3Array([p0, p1, p2, p0, p2, p3]))
+		for i in range(6):
+			normals.append(nn)
+
+
+## Kawałki w [d0, d1]; inside: 0 - tylko poza otwartymi zakresami,
+## 1 - tylko w nich, 2 - wszystkie. Wynik [wierzchołki, normalne].
+func _median_fill(idx: PackedInt32Array, d0: float, d1: float, inside: int) -> Array:
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	for i in idx:
+		var seg: Array = _median_segs[i]
+		if float(seg[1]) <= d0 or float(seg[0]) >= d1:
+			continue
+		var op := _median_seg_open(seg)
+		if (inside == 1 and not op) or (inside == 0 and op):
+			continue
+		verts.append_array(seg[4])
+		normals.append_array(seg[5])
+	return [verts, normals]
+
+
+func _median_mesh(vn: Array) -> ArrayMesh:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = vn[0]
+	arr[Mesh.ARRAY_NORMAL] = vn[1]
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	m.surface_set_material(0, _concrete_material())
+	return m
+
+
+func _median_all() -> PackedInt32Array:
+	var all := PackedInt32Array()
+	all.resize(_median_segs.size())
+	for i in range(all.size()):
+		all[i] = i
+	return all
+
+
+## Siatka całego kawałka i kolizja bloków nakładających się na `changed`
+## (przy budowie - wszystkich).
+func _build_median_barrier(changed := Vector2(-INF, INF)) -> void:
+	if _median_segs.is_empty():
+		return
+	if _median_blocks.is_empty():
+		var base := float(_median_segs[0][0])
+		for i in range(_median_segs.size()):
+			var b := int((float(_median_segs[i][0]) - base) / MEDIAN_BLOCK)
+			while _median_blocks.size() <= b:
+				_median_blocks.append(PackedInt32Array())
+				_median_bodies.append(null)
+			_median_blocks[b].append(i)
+	var vn := _median_fill(_median_all(), -INF, INF, 0)
+	if not is_instance_valid(_median_mi):
+		_median_mi = MeshInstance3D.new()
+		_median_mi.name = "MedianBarrier"
+		_adopt(_median_mi)
+	_median_mi.mesh = _median_mesh(vn) if not (vn[0] as PackedVector3Array).is_empty() else null
+	if not generate_collision:
+		return
+	for b in range(_median_blocks.size()):
+		var idx: PackedInt32Array = _median_blocks[b]
+		if idx.is_empty():
+			continue
+		var b0 := float(_median_segs[idx[0]][0])
+		var b1 := float(_median_segs[idx[idx.size() - 1]][1])
+		if b1 <= changed.x or b0 >= changed.y:
+			continue
+		var old = _median_bodies[b]
+		if is_instance_valid(old):
+			remove_child(old)
+			old.queue_free()
+		_median_bodies[b] = null
+		var faces: PackedVector3Array = _median_fill(idx, -INF, INF, 0)[0]
+		if faces.is_empty():
+			continue
+		# Nazwa z "HighwayBarriers" - testy rozpoznają barierki po nazwie
+		# (powtórzona nazwa rodzeństwa dostaje od Godota "@StaticBody3D@n").
+		_collision_body("HighwayBarriersMedian%d" % b, faces, "rock", 0.55)
+		_median_bodies[b] = get_child(get_child_count() - 1)
+
+
+## Otwiera (open = true) albo zamyka zakres [d0, d1] bariery pasa rozdziału:
+## przebudowa siatki kawałka i kolizji bloków w zakresie (raz na
+## otwarcie / zamknięcie).
+func set_median_open(d0: float, d1: float, open: bool) -> void:
+	var r := Vector2(d0, d1)
+	if open:
+		if r in _median_open:
+			return
+		_median_open.append(r)
+	else:
+		if not (r in _median_open):
+			return
+		_median_open.erase(r)
+	_build_median_barrier(r)
+
+
+## Oś bariery (środek podstawy, układ kawałka) w [d0, d1] - linia, przy
+## której auto "stoi w luce" (WrongSide nie zamyka wtedy przerwy).
+func median_line(d0: float, d1: float) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for seg in _median_segs:
+		if float(seg[1]) <= d0 or float(seg[0]) >= d1:
+			continue
+		var v: PackedVector3Array = seg[2]
+		if out.is_empty():
+			out.append((v[0] + v[4]) * 0.5)
+		out.append((v[1] + v[5]) * 0.5)
+	return out
+
+
+## Kawałek bariery z zakresu [d0, d1] jako osobny węzeł (siatka + ciało
+## kolizji "HighwayBarriersGap") - widoczne znikanie i powrót (WrongSide
+## przesuwa go w dół i miga, podmieniając material_override siatki).
+## null = brak bariery w zakresie.
+func median_piece(d0: float, d1: float) -> Node3D:
+	var vn := _median_fill(_median_all(), d0, d1, 2)
+	var faces: PackedVector3Array = vn[0]
+	if faces.is_empty():
+		return null
+	var root := Node3D.new()
+	root.name = "MedianGapPiece"
+	var mi := MeshInstance3D.new()
+	mi.mesh = _median_mesh(vn)
+	root.add_child(mi)
+	var body := StaticBody3D.new()
+	body.name = "HighwayBarriersGap"
+	body.set_meta("surface", "rock")
+	body.set_meta("grip", 0.55)
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(faces)
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	body.add_child(cs)
+	root.add_child(body)
+	add_child(root)
+	return root
 
 
 ## Wiadukt nad autostradą na dystansie `dist`: poziomy pomost 10 m szeroki,

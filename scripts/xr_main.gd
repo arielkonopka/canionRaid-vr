@@ -71,6 +71,10 @@ var _canyon := false
 ## Pozostałe dźwigi; -1 = bez limitu.
 var cranes_left := -1
 var _max_dist := 0.0
+## Zła jezdnia (WrongSide): przyrost dystansu po powrocie z jezdni
+## z naprzeciwka - nie liczy się do wyniku (jazda pod prąd nie nabija km).
+var _wrong: WrongSide
+var _wrong_dist := 0.0
 var _horizon: Node3D
 
 # --- warsztat (trasa bez końca) ---
@@ -251,11 +255,32 @@ func _ready() -> void:
 		add_child(et)
 		track = et
 		_endless = true
+		_wrong = WrongSide.new()
+		_wrong.track = et
+		_wrong.car = car
+		_wrong.cars_fn = _all_cars
 	if not _endless:
 		_finish_xf = track.transform_at_distance(track.finish_distance())
 	_build_race_hud()
 	restart_race()
 	_set_mode(Mode.DRIVE)
+
+
+## Dystans do wyniku: najdalszy punkt na naszej jezdni bez odcinków
+## przejechanych po złej jezdni (WrongSide).
+func score_dist() -> float:
+	return maxf(_max_dist - _wrong_dist, 0.0)
+
+
+## Wszystkie auta na trasie (gracz, boty, z naprzeciwka) - WrongSide nie
+## zamyka luki w barierze, gdy któreś stoi przy jej osi.
+func _all_cars() -> Array:
+	var out: Array = [car]
+	out.append_array(_bots)
+	for o in _oncoming:
+		if o.car:
+			out.append(o.car)
+	return out
 
 
 # --------------------------------------------------------------------------
@@ -647,6 +672,8 @@ func _physics_process(delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	if race_state != Race.FINISHED:
 		_watch_track(delta)
+	if _wrong:
+		_wrong.step(delta)
 	Perf.add("trasa", t0)
 	t0 = Time.get_ticks_usec()
 	if _endless:
@@ -1879,7 +1906,7 @@ func update_race(delta: float) -> void:
 			if score.combo_active(race_time):
 				pts += " x%d" % score.combo
 			_race_label.text = "odcinek %d\n%.2f km\n%s%s%s" % [
-					_last_section, _max_dist / 1000.0, _fmt_time(race_time, true), pts, cr]
+					_last_section, score_dist() / 1000.0, _fmt_time(race_time, true), pts, cr]
 		else:
 			_race_label.text = _fmt_time(race_time, true)
 
@@ -1927,13 +1954,13 @@ func _game_over() -> void:
 	_new_record = false
 	var best := 0.0
 	if gs:
-		if _max_dist > gs.best_distance:
-			gs.best_distance = _max_dist
+		if score_dist() > gs.best_distance:
+			gs.best_distance = score_dist()
 			gs.save_settings()
 			_new_record = true
 		best = gs.best_distance
 	var lines := PackedStringArray(["AUTO ROZBITE" if car.is_wrecked else "KONIEC JAZDY",
-			"odcinek %d   %.2f km" % [track.section_at(_max_dist), _max_dist / 1000.0],
+			"odcinek %d   %.2f km" % [track.section_at(_max_dist), score_dist() / 1000.0],
 			"czas  " + _fmt_time(race_time)])
 	if _new_record:
 		lines.append("NOWY REKORD!")
@@ -1944,7 +1971,7 @@ func _game_over() -> void:
 			else "R / Enter: nowa trasa     Esc: ekran tytułowy")
 	_result_label.text = "\n".join(lines)
 	_result_label.visible = true
-	print("Koniec jazdy: odcinek %d, %.2f km, %s" % [track.section_at(_max_dist), _max_dist / 1000.0, _fmt_time(race_time)])
+	print("Koniec jazdy: odcinek %d, %.2f km, %s" % [track.section_at(_max_dist), score_dist() / 1000.0, _fmt_time(race_time)])
 
 
 ## Nowy przejazd od linii startu: zegar od zera, auto naprawione.
@@ -1956,6 +1983,9 @@ func restart_race() -> void:
 	var gs := _gs
 	cranes_left = (gs.cranes if gs and gs.cranes > 0 else -1) if _endless else -1
 	_max_dist = 0.0
+	_wrong_dist = 0.0
+	if _wrong:
+		_wrong.reset()
 	# Trasa bez końca: start z mocą wybraną w menu (decyzja użytkownika
 	# 2026-11-09, inbox moc-z-menu-w-trasie; wcześniej zawsze 90 kW, więc
 	# "1000 kW" z menu ledwo wjeżdżało pod górkę). Warsztaty proponują
@@ -2408,6 +2438,9 @@ func _build_race_hud() -> void:
 	_result_label.no_depth_test = true
 	_result_label.visible = false
 	car.add_child(_result_label)
+	if _wrong:
+		# "ZŁA JEZDNIA" ze strzałką - nad tablicą wyników, w linii wzroku.
+		_wrong.build_hud(car, car.seat.position + Vector3(0.0, 0.32, -1.5))
 
 	if Bench.on("mirror"):
 		_build_mirror()
@@ -2642,6 +2675,8 @@ func _watch_track(delta: float) -> void:
 		_wind_fwd = s["fwd"]
 	current_limit = s.get("limit", 100.0)
 	_lateral = info.get("offset", 0.0)
+	if _wrong:
+		_wrong.observe(PERIOD, info)
 	_rain_target = float(s.get("rain", 0))
 	# Autostrada: opad z warstwy pogody (WeatherPlan), pod dachem nic.
 	if _endless and track.get("weather") != null:
@@ -2692,6 +2727,13 @@ func _watch_track(delta: float) -> void:
 	var jumped_back := _endless and float(s["dist"]) < _last_safe_dist - 300.0
 	if info["on_track"] and car.wheels_on_ground >= 3 and below < 2.0 and not jumped_back:
 		_last_safe_dist = float(s["dist"])
+		if _wrong and _wrong.seen:
+			# Powrót z jezdni z naprzeciwka: przejechane tam metry nie
+			# liczą się do wyniku (decyzja użytkownika 2026-11-17).
+			_wrong.seen = false
+			if _last_safe_dist > _max_dist:
+				_wrong_dist += _last_safe_dist - _max_dist
+				print("ZŁA JEZDNIA: powrót na %.0f m, bez %.0f m w wyniku" % [_last_safe_dist, _last_safe_dist - _max_dist])
 		_max_dist = maxf(_max_dist, _last_safe_dist)
 		_fallen_time = 0.0
 	else:
@@ -2708,7 +2750,14 @@ func _watch_track(delta: float) -> void:
 		# auto jadące na wprost od łuku ma mały "offset" (wzdłuż stycznej),
 		# choć jest kilometry od drogi (jazda 2026-11-10, "droga się urwała").
 		var flat := (car.global_position - surface) * Vector3(1, 0, 1)
-		var off_side := absf(float(info.get("offset", 0.0))) > hw + 15.0 or flat.length() > hw + 25.0
+		# Autostrada: jezdnia z naprzeciwka (w lewo, za pasem rozdziału) to
+		# też droga - auto po koziołku na złej jezdni nie "spada" (WrongSide).
+		var off := float(info.get("offset", 0.0))
+		var left_w := hw
+		if _endless and track.is_highway_at(float(s["dist"])):
+			left_w = 3.0 * hw + TrackGenerator.HIGHWAY_MEDIAN
+		var off_side := off > hw + 15.0 or off < -(left_w + 15.0) \
+				or flat.length() > (left_w if off < 0.0 else hw) + 25.0
 		# Lot nad jezdnią (żadne koło nie dotyka, auto nad drogą, nie
 		# z boku) to nie upadek - przy 200 km/h ze skoczni auto leci ~12 m
 		# nad drogą przez 2-3 s i reguła "> 6 m nad jezdnią" ogłaszała
