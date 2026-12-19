@@ -2920,6 +2920,16 @@ testu znoszenia mały (8,1 cm przy progu 5 cm); bot - `head_err`
 w `bot_driver.gd` liczony 3D `signed_angle_to` (krzywizna już w
 poziomie); nieaktualny komentarz "liniowa na skosach" w
 `highway_generator.gd` (most: smoothstep).
+**Prośby użytkownika po jeździe 2026-12-19 (w toku, workflow
+`gestosc-przejazd-pacholki`)**: "za mało utrudnień, nie widziałem ani
+mostów, ani pociągów" - pomiar (ziarno 777): pierwsza pułapka km 14,
+następna km 57, średnio co 11 km; pierwsza budowla km 21,8. Cel
+zaproponowany użytkownikowi: pierwsza pułapka i budowla w 2-3 km, potem
+pułapka co ~3-5 km. Równolegle etap 4b (przejazd z pociągiem - pociągów
+jeszcze nie ma w grze) i dźwięk uderzenia w pachołek ("jak auto uderza
+w pachołki, powinien być dźwięk uderzenia w pachołek drogowy").
+Użytkownik nie wybrał jawnie kolejności - zaproponowałem wszystkie trzy
+naraz (osobne worktree).
 **Zgłoszenie z gogli 2026-12-19 (naprawione, do oceny)**: "dłonie nigdy
 nie łapią kierownicy" i "ręce się gubią / znikają" - opis w sekcji 5
 "Scena jazdy" -> "Dłonie na wieńcu". Do oceny: przejście 0,1 s, czy
