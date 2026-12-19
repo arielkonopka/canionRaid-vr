@@ -15,17 +15,21 @@ extends Node3D
 ##                     dopiero po zatrzymaniu auta - ochrona skrzyni)
 ##   (strony gazu/hamulca i drążka kierownicy - menu Sterowanie)
 ##   drugi drążek ↕  - bieg w górę / w dół
-## Gogle - kierownica w powietrzu (gripy trzymają wieniec):
+## Gogle - kierownica w powietrzu (gripy trzymają wieniec; zamiast
+## powyższego skrętu, ręcznego, wstecznego i biegów):
 ##   prawy drążek ↕  - biegi; w automacie wybierak jazda/wsteczny:
 ##                     w dół na postoju (< 2 m/s) = wsteczny, w górę = jazda
 ##                     (R wchodzi po zatrzymaniu auta, do tego czasu miga)
 ##   lewy drążek w dół - hamulec ręczny
-##   A / X           - bieg w górę / w dół (skrzynia manualna)
-##   B               - postaw auto z powrotem na torze
-##   Y krótko        - kontrola trakcji (TCS/ASR) wł./wył.
+## Gogle - przyciski (oba tryby jazdy; szczegóły przy _on_xr_button):
+##   A               - ABS wł./wył. (po mecie: jeszcze raz)
+##   B               - ESP wł./wył.
+##   X               - kontrola trakcji (TCS) wł./wył.
+##   Y krótko        - ograniczenie skrętu wł./wył.
 ##   Y przytrzymany  - wycentruj widok (usiądź prosto i przytrzymaj 0,8 s)
-##   Menu (lewy)     - powrót do ekranu tytułowego
-##   klik prawego drążka - tryb swobodnego lotu (podgląd toru)
+##   Menu (lewy)     - pauza (po końcu jazdy: ekran tytułowy)
+##   klik prawego drążka - nowe auto (dźwig; na trasie bez końca: strata życia)
+##   klik lewego drążka  - klakson
 ## Gogle - lot:
 ##   prawy drążek ↔  - obrót w poziomie (yaw)
 ##   prawy drążek ↕  - lot do przodu / do tyłu (tam, gdzie patrzysz)
@@ -583,9 +587,13 @@ func _gear_stick(sy: float, air: bool) -> void:
 		else:
 			car.shift_up()
 	elif selector:
-		if _air_reverse:
-			pass
-		elif car.gear < 0 or car.speed < AIR_REVERSE_MAX_SPEED:
+		# Prędkość ze znakiem, świadomie (spec mówi |v| < ~2 m/s): auto
+		# toczące się szybko do tyłu (np. po wypadku) dostaje zatrzask R,
+		# nie redukcję - gracz i tak chce cofać, a skrzynia wrzuci R
+		# dopiero po zatrzymaniu.
+		if _air_reverse or car.gear < 0 or car.speed < AIR_REVERSE_MAX_SPEED:
+			# Zatrzask już ustawiony (auto jeszcze się toczy do przodu):
+			# ponowny impuls potwierdza, że wejście nie zginęło.
 			_set_air_reverse(true)
 		else:
 			car.shift_down()
@@ -602,17 +610,26 @@ func _set_air_reverse(on: bool) -> void:
 		right_hand.trigger_haptic_pulse("haptic", 0.0, 0.3 + 0.4 * st, 0.08 if on else 0.05, 0.0)
 
 
-## Kierownica w powietrzu: wsteczny z zatrzasku w automacie (ścieżka
-## dedicated_reverse - gaz na R jest gazem, R tylko po zatrzymaniu).
-## Manual: bez zmian - drążek wrzuca R jak każdy bieg (dedicated_reverse
-## w manualu wracałby z R na 1 na postoju).
-func _air_reverse_input(air: bool) -> void:
-	var selector := air and car.automatic
+## Wsteczny z gogli. Kierownica w powietrzu: w automacie z zatrzasku
+## (ścieżka dedicated_reverse - gaz na R jest gazem, R tylko po
+## zatrzymaniu); w manualu bez zmian - drążek wrzuca R jak każdy bieg
+## (dedicated_reverse w manualu wracałby z R na 1 na postoju). Bez
+## kierownicy w powietrzu: wsteczny trzymanym gripem (grip_reverse),
+## zatrzask skasowany.
+func _reverse_input(air: bool, grip_reverse: bool) -> void:
+	if not air:
+		_air_reverse = false
+		car.dedicated_reverse = true
+		car.reverse_request = grip_reverse
+		return
+	var selector := car.automatic
 	if not selector:
 		_air_reverse = false
 	elif _air_reverse and car.gear >= 0 and not car.is_shifting() \
 			and car.speed > AIR_REVERSE_CANCEL_SPEED:
-		_air_reverse = false
+		# Gracz mimo zatrzasku jedzie do przodu - gaśnie, z impulsem jak
+		# przy ręcznym skasowaniu.
+		_set_air_reverse(false)
 	car.dedicated_reverse = selector
 	car.reverse_request = selector and _air_reverse
 
@@ -645,14 +662,11 @@ func _read_drive_input() -> void:
 			# Gripy trzymają kierownicę: ręczny - lewy drążek w dół, wsteczny -
 			# prawy drążek (automat: zatrzask _air_reverse, manual: R jak bieg).
 			hb = clampf(-left_hand.get_vector2("primary").y * 1.25 - 0.25, 0.0, 1.0)
-			_air_reverse_input(true)
 		else:
-			_air_reverse = false
 			# Ręczny: grip ręki z hamulcem. Wsteczny: grip ręki z gazem
 			# (wchodzi dopiero po zatrzymaniu auta - pilnuje tego skrzynia).
 			hb = brake_c.get_float("grip")
-			car.dedicated_reverse = true
-			car.reverse_request = gas_c.get_float("grip") > 0.5
+		_reverse_input(air, not air and gas_c.get_float("grip") > 0.5)
 	else:
 		if Input.is_key_pressed(KEY_SPACE) or Input.is_joy_button_pressed(0, JOY_BUTTON_B):
 			hb = 1.0

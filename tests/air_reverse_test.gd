@@ -1,7 +1,7 @@
 extends SceneTree
 ## Wsteczny przy kierownicy w powietrzu (inbox 2026-11-30): prawy drążek
 ## jako wybierak jazda/wsteczny w automacie, przez prawdziwe
-## xr_main._gear_stick / _air_reverse_input (bez gogli - wartość drążka
+## xr_main._gear_stick / _reverse_input (bez gogli - wartość drążka
 ## podajemy wprost).
 ##   automat: toczy się 1,5 m/s, drążek w dół -> zatrzask, miga R; hamulec
 ##     do zera -> R; gaz -> jedzie do tyłu i zostaje na R (dawniej po 0,15 s
@@ -132,9 +132,11 @@ func _physics_process(delta: float) -> bool:
 			brk = 1.0
 			if stage_t > 0.2:
 				_check(main._air_reverse, "zatrzask na postoju")
-				main._air_reverse_input(false)
-				_check(not main._air_reverse and not car.dedicated_reverse,
-						"wyjście z kierownicy w powietrzu kasuje zatrzask")
+				# Ta sama ścieżka co _read_drive_input bez kierownicy w
+				# powietrzu (wsteczny z gripu, tu puszczony).
+				main._reverse_input(false, false)
+				_check(not main._air_reverse and car.dedicated_reverse and not car.reverse_request,
+						"wyjście z kierownicy w powietrzu kasuje zatrzask (grip: wsteczny, puszczony)")
 				_start(false, false)
 				_next()
 		9:   # manual: drążek w dół dwa razy (1 -> N -> R), gaz na R
@@ -148,7 +150,7 @@ func _physics_process(delta: float) -> bool:
 						"manual: drążek wrzuca R, gaz jedzie do tyłu (bieg %d, %.1f km/h)" % [car.gear, car.speed * 3.6])
 				return _end()
 	main._gear_stick(sy, air)
-	main._air_reverse_input(air)
+	main._reverse_input(air, false)
 	car.throttle = thr
 	car.brake = brk
 	car.steer = 0.0
