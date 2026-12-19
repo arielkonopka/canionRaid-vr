@@ -17,11 +17,24 @@ extends SceneTree
 ## przeglądu PR #116). Trasa 997 miała ten łuk w km 102,15 - w dużym mieście
 ## (km 100-105, 30 km/h), gdzie łuk pułapki już nie powstaje
 ## (TrapPlan._plan_busy); przypięte auto jedzie przez to miasto.
+## Przejazd kolejowy (8, etap 4b): przejazd (poziom 0, trasa 1029, km 81,5),
+## przejazd1 (poziom 1, półzapory, trasa 1030, km 81,5), przejazd2 (poziom 2,
+## same światła, trasa 1003, km 79,1) - przypięte auto z limitem staje przed
+## linią zatrzymania, gdy przejazd się zamknie, czeka na pociąg i jedzie
+## dalej; przejazd3 (poziom 3, tylko krzyż i gwizd, trasa 271, km 106,2) -
+## kierowca nie zwalnia (90 km/h, fizyka): garb odrywa auto albo auto
+## wjeżdża w pociąg.
 
 const KINDS := {"luk": [18, 0], "plama": [74, 12], "zw_tunel": [35, 1], "roboty": [78, 13], "drzewa": [123, 9],
 		"korek": [288, 6], "wiadukt_niski": [109, 7], "most_waski": [258, 10], "wiatr": [159, 11],
-		"luk140": [1203, 0], "luk3": [1203, 0]}
-const START := {"luk140": 98000.0, "luk3": 98000.0}
+		"luk140": [1203, 0], "luk3": [1203, 0],
+		"przejazd": [1029, 8], "przejazd1": [1030, 8], "przejazd2": [1003, 8], "przejazd3": [271, 8]}
+const START := {"luk140": 98000.0, "luk3": 98000.0, "przejazd": 77000.0, "przejazd1": 77000.0,
+		"przejazd2": 74000.0, "przejazd3": 102000.0}
+## Poziom pułapki, której szuka przypadek (bez wpisu: pierwsza z rodzaju).
+const LEVEL := {"luk140": 3, "luk3": 3, "przejazd": 0, "przejazd1": 1, "przejazd2": 2, "przejazd3": 3}
+## Zrzut z okna (Wayland): ujęcie trzymane tyle klatek (wcześniej bywa poprzednie).
+const HOLD := 40
 
 var main
 var kind := "luk"
@@ -141,6 +154,31 @@ var free_f := 0.0
 var free_side := 0.0
 var free_gap := 0
 var drift := {}                        # rodzaj -> [w prawo od kursu [m], poryw [m/s], siła [N], w prawo od osi drogi [m]]
+# przejazd kolejowy
+var xing_node: RailCrossing = null
+var xing_scene_done := false
+var xing_hump := NAN
+var xing_limit := -1.0
+var xing_gap_ok := false
+var xing_train := false
+var xing_whistle_t := NAN
+var xing_front_t := NAN
+var xing_coll := false
+var xing_lights_p := NAN               # od linii zatrzymania, gdy zapaliły się światła [m]
+var xing_lights_v := 0.0
+var xing_max_p := -INF                 # najdalej za linią przy zamkniętym [m]
+var xing_wait := 0.0                   # postój przed linią [s]
+var xing_passed := false
+var xing_slots := 0
+var xing_onc := 0
+var xing_arm := 0.0
+var xing_flash := false
+var xing_hit := false
+var xing_air := 0.0
+var xing_free_t := 0.0
+var xing_shot_gates := false
+var xing_shot_train := false
+var cam_hold := false
 
 
 func _initialize() -> void:
@@ -177,7 +215,7 @@ func _physics_process(_delta: float) -> bool:
 		main.car._settle_t = 0.0
 		main._last_safe_dist = st0 + 300.0
 		for t in main.track.traps.traps(st0 + 2000.0, st0 + 60000.0):
-			if int(t["trap"]) == int(KINDS[kind][1]) and (not START.has(kind) or int(t["level"]) == 3):
+			if int(t["trap"]) == int(KINDS[kind][1]) and (not LEVEL.has(kind) or int(t["level"]) == int(LEVEL[kind])):
 				tr = t
 				break
 		if tr.is_empty():
@@ -188,6 +226,11 @@ func _physics_process(_delta: float) -> bool:
 		shots = [["znak", d0 - 200.0, "road"], ["przed", d0 - 60.0, "road"], ["na", d0 + 40.0, "road"]]
 		if kind == "korek":
 			shots = [["szczyt", d0 - 60.0, "road"], ["za", d0 + 10.0, "road"], ["tyl", float(tr["queue_end"]) - 60.0, "road"]]
+		if kind.begins_with("przejazd"):
+			var sdx := TrapPlan.sign_dist(int(tr["level"]))
+			shots = [["znak", d0 - sdx - 30.0, "road"], ["przed", d0 - 120.0, "road"]]
+			if kind != "przejazd3":
+				shots.append(["za", d0 + 30.0, "road"])
 	if f < 8:
 		return false
 	if f > Engine.physics_ticks_per_second * 60 * 20:
@@ -212,6 +255,11 @@ func _physics_process(_delta: float) -> bool:
 		v = 90.0 if p < d0 - 2500.0 else 140.0 / 3.6
 		if p > d0 - 400.0:
 			return _free_drive(p, d0)
+	if kind.begins_with("przejazd") and p >= d0 - 2500.0:
+		if kind == "przejazd3" and p > d0 - 400.0:
+			return _xing_free(p, d0)
+		v = _xing_v(p, d0)
+		_xing_step(p, d0)
 	var cxf: Transform3D = main.track.transform_at_distance(p + 2.0)
 	var off: float = (main.car.global_position - cxf.origin).dot(cxf.basis.x) - lane_x
 	var in_wind := kind == "wiatr" and p > d0 - 300.0 and p < d1 + 100.0
@@ -425,26 +473,30 @@ func _physics_process(_delta: float) -> bool:
 	if kind == "wiatr" and p > d1 + 100.0 and pending == "":
 		_scan_items(d0)
 		return _end()
+	if kind.begins_with("przejazd") and p > d0 + 200.0 and pending == "":
+		return _end()
 	# Zrzuty.
 	if out_dir != "":
 		if cam == null:
 			cam = Camera3D.new()
 			cam.fov = 70.0
 			cam.far = 3000.0
+			cam.set_cull_mask_value(10, false)
 			root.add_child(cam)
 		cam.current = true
-		if shot_i < shots.size() and pending == "" and p > float(shots[shot_i][1]):
+		if shot_i < shots.size() and pending == "" and not cam_hold and p > float(shots[shot_i][1]):
 			var sh: Array = shots[shot_i]
 			var at: Transform3D = main.track.transform_at_distance(p)
 			cam.global_position = main.car.global_position + Vector3.UP * 1.3 + at.basis.z * 0.3
 			cam.look_at(main.car.global_position - at.basis.z * 60.0 + Vector3.UP * 1.0, Vector3.UP)
 			pending = sh[0]
-			pend_f = f + 3
+			pend_f = f + (HOLD if kind.begins_with("przejazd") else 3)
 			shot_i += 1
 		if pending != "" and f >= pend_f:
 			root.get_viewport().get_texture().get_image().save_png("%s/pulapka_%s_%s.png" % [out_dir, kind, pending])
 			print("zrzut ", pending)
 			pending = ""
+			cam_hold = false
 	return false
 
 
@@ -764,6 +816,41 @@ func _free_drive(p: float, d0: float) -> bool:
 	return false
 
 
+func _xing_end() -> void:
+	var d0 := float(tr["d"])
+	var lvl := int(tr["level"])
+	var sd := TrapPlan.sign_dist(lvl)
+	var want := "A-9" if String(tr["gates"]) != "" else "A-10"
+	print("  przejazd: poziom %d, kąt %.0f°, zapory '%s', garb %.2f m (zmierzony %.3f m), limit przed %.0f, pociąg %s" % [
+			lvl, tr["angle"], tr["gates"], tr["hump"], xing_hump, xing_limit, str(tr["train"])])
+	print("  przejazd: światła %.0f m przed linią przy %.1f m/s, postój %.1f s, najdalej %.2f m za linią, ramiona %.2f, miganie %s, pociąg przejechał przy postoju %s, kolizja pociągu %s" % [
+			xing_lights_p, xing_lights_v, xing_wait, xing_max_p, xing_arm, str(xing_flash), str(xing_passed), str(xing_coll)])
+	print("  przejazd: gwizd %.1f s przed czołem na drodze; kolejka botów %d, z naprzeciwka stoi %d; garb w powietrzu %.2f s, uderzenie w pociąg %s, złamane ramiona %d" % [
+			xing_front_t - xing_whistle_t, xing_slots, xing_onc, xing_air, str(xing_hit), main.xing_arms_hit])
+	_check(xing_node != null, "przejazd w scenie (RailCrossing)")
+	_check(signs.has(want) and absf(float(signs[want]) - (d0 - sd)) < 5.0, "znak %s %.0f m przed torem (%s)" % [want, sd, str(signs)])
+	if float(tr["hump"]) > 0.0:
+		_check(absf(xing_hump - float(tr["hump"])) < 0.04, "garb %.2f m na torze (zmierzony %.3f m)" % [tr["hump"], xing_hump])
+		_check(signs.has("A-11a"), "znak garbu A-11a")
+	else:
+		_check(absf(xing_hump) < 0.02, "bez garbu (%.3f m)" % xing_hump)
+	if float(tr["limit"]) > 0.0:
+		_check(absf(xing_limit - float(tr["limit"])) < 0.5, "ograniczenie %.0f przed przejazdem (%.0f)" % [tr["limit"], xing_limit])
+	_check(xing_gap_ok, "bez barier przy torze, bariera 60 m przed")
+	_check(xing_train and xing_coll, "pociąg na przejeździe z kolizją przy drodze")
+	_check(not is_nan(xing_whistle_t) and not is_nan(xing_front_t) and xing_front_t - xing_whistle_t >= 6.0,
+			"gwizd >= 6 s przed czołem na drodze (%.1f s)" % (xing_front_t - xing_whistle_t))
+	if lvl <= 2:
+		_check(not is_nan(xing_lights_p) and xing_lights_p > 0.0 and xing_flash, "światła migają, zanim gracz dojedzie do linii (%.0f m)" % xing_lights_p)
+		_check(xing_wait > 3.0 and xing_max_p < 1.5, "postój przed linią zatrzymania (%.1f s, najdalej %.2f m za nią)" % [xing_wait, xing_max_p])
+		_check(xing_passed, "pociąg przejechał, gdy auto stało; potem przejazd otwarty")
+		if String(tr["gates"]) != "":
+			_check(xing_arm > 0.99, "zapory opuszczone (%.2f)" % xing_arm)
+		_check(int(main.xing_arms_hit) == 0, "żadne ramię nie złamane")
+	else:
+		_check(xing_air > 0.08 or xing_hit, "poziom 3 z limitem: oderwanie od drogi (%.2f s) albo uderzenie w pociąg (%s)" % [xing_air, str(xing_hit)])
+
+
 ## Znaki w kawałkach wokół pułapki (RoadSign_*, U3).
 func _scan_items(d0: float) -> void:
 	for dd in [d0 - 600.0, d0 - 400.0, d0 - 150.0, d0, d0 + 200.0]:
@@ -814,7 +901,10 @@ func _end() -> bool:
 		_check(not free_road or free_dev > 1.75 or free_beta > 4.0,
 				"140 km/h na łuku poziomu 3: auto wypada z pasa albo się ślizga (dowód, że pułapka działa)")
 	elif not tr.is_empty():
-		_check(lives_lost == 0, "przejazd przez pułapkę bez utraty życia")
+		if kind != "przejazd3":
+			_check(lives_lost == 0, "przejazd przez pułapkę bez utraty życia")
+		if kind.begins_with("przejazd"):
+			_xing_end()
 		if kind == "luk" or kind == "luk3":
 			_check(straight_dev < 1e-3, "prosta %.0f m przed łukiem (maks. krzywizna %.5f 1/m)" % [TrapPlan.STRAIGHT_BEFORE, straight_dev])
 			var turn := absf(rad_to_deg(angle_difference(yaw_in, yaw_out)))
@@ -918,3 +1008,170 @@ func _end() -> bool:
 					"swobodne auto znosi w stronę porywu (o ponad 5 cm wobec jazdy bez wiatru)")
 	print("trap_drive_test: ", "OK (0 błędów)" if fails == 0 else "BŁĄD (%d błędów)" % fails)
 	return true
+
+
+## Przejazd kolejowy (pułapka 8): prędkość przypiętego auta - limit, a przy
+## zamkniętym przejeździe dojazd do linii zatrzymania (5 m/s²) i postój.
+func _xing_line(d0: float) -> float:
+	return d0 - TrapPlan.crossing_gate(tr) - 2.5          # środek auta przed linią
+
+
+func _xing_v(p: float, d0: float) -> float:
+	var v := float(main.track.sample_at(p).get("limit", 90.0)) / 3.6
+	var x: Dictionary = main.xing_state(int(tr["k"]))
+	var line := _xing_line(d0)
+	# _last_safe_dist idzie skokami (~1 m) - zapas 3 m, żeby stojące auto
+	# nie ruszyło przy zamkniętym.
+	if not x.is_empty() and bool(x["closed"]) and p < line + 3.0:
+		v = minf(v, sqrt(2.0 * 5.0 * maxf(line - p, 0.0)))
+	return v
+
+
+## Pomiary przejazdu co krok (oba tryby: przypięty i swobodny).
+func _xing_step(p: float, d0: float) -> void:
+	var x: Dictionary = main.xing_state(int(tr["k"]))
+	var line := _xing_line(d0)
+	if xing_node == null:
+		for n in main.get_tree().get_nodes_in_group(RailCrossing.GROUP):
+			if int(n.get_meta("k", -1)) == int(tr["k"]):
+				xing_node = n
+	if not xing_scene_done and p > d0 - 300.0 and xing_node != null:
+		xing_scene_done = true
+		_scan_items(d0)
+		# Garb: wysokość jezdni nad torem wobec 30 m przed (promień w dół).
+		xing_hump = _road_y(d0) - _road_y(d0 - 30.0)
+		xing_limit = float(main.track.sample_at(d0 - 100.0).get("limit", -1.0))
+		# Bez barier przy torze (w prawo od pasa), z barierą 60 m przed.
+		xing_gap_ok = not _rail_right(d0) and _rail_right(d0 - 60.0)
+	if x.is_empty():
+		return
+	var tn: RailTrain = x["train"] if is_instance_valid(x["train"]) else null
+	if tn:
+		xing_train = true
+		if tn.whistled and is_nan(xing_whistle_t):
+			xing_whistle_t = main.race_time
+		if tn.front_left <= 0.0 and is_nan(xing_front_t):
+			xing_front_t = main.race_time
+		for cs in tn._shapes:
+			if not cs.disabled:
+				xing_coll = true
+	if bool(x["lights"]) and is_nan(xing_lights_p):
+		xing_lights_p = line - p
+		xing_lights_v = main.car.speed
+	if bool(x["closed"]):
+		xing_max_p = maxf(xing_max_p, p - line)
+		if absf(main.car.speed) < 0.3 and p < line + 3.0:
+			xing_wait += 1.0 / Engine.physics_ticks_per_second
+		xing_slots = maxi(xing_slots, (x["slots"] as Dictionary).size())
+		var ns := 0
+		for o in main._oncoming:
+			if o.v_hold >= 0.0 and o.v < 0.1:
+				ns += 1
+		xing_onc = maxi(xing_onc, ns)
+	if String(x["phase"]) == "gone" and xing_wait > 0.0 and p < line + 3.0:
+		xing_passed = true
+	if xing_node:
+		xing_arm = maxf(xing_arm, xing_node.arm_f)
+		if bool(x["lights"]) and xing_node.lamp_a:
+			xing_flash = xing_flash or xing_node.lamp_a.emission_energy_multiplier > 0.0
+	if str(main.car.last_hit.get("what", "")).contains("TrainBody"):
+		xing_hit = true
+	# Zrzuty: zapory opuszczone (widok kierowcy), pociąg na przejeździe (z boku).
+	if out_dir != "" and pending == "" and tn:
+		var at: Transform3D = main.track.transform_at_distance(d0)
+		if not xing_shot_gates and xing_arm > 0.99 and xing_wait > 1.0:
+			xing_shot_gates = true
+			_xing_shot("zapory", main.car.global_position + Vector3.UP * 1.3 + at.basis.z * 0.3,
+					at.origin + Vector3.UP * 1.5)
+		elif not xing_shot_train and tn.front_left < -12.0 and tn.front_left > -tn.length + 5.0:
+			xing_shot_train = true
+			_xing_shot("pociag", main.car.global_position + Vector3.UP * 5.0 + at.basis.z * 8.0 + at.basis.x * 6.0,
+					at.origin + Vector3.UP * 1.5)
+
+
+func _xing_shot(name_s: String, from: Vector3, to: Vector3) -> void:
+	if cam == null:
+		return
+	cam.global_position = from
+	cam.look_at(to, Vector3.UP)
+	cam_hold = true
+	pending = name_s
+	pend_f = f + HOLD
+
+
+func _road_y(d: float) -> float:
+	var xf: Transform3D = main.track.transform_at_distance(d)
+	var o: Vector3 = xf.origin + xf.basis.x * main.hwy_lane_off(0)
+	var q := PhysicsRayQueryParameters3D.create(o + Vector3.UP * 2.0, o + Vector3.DOWN * 3.0)
+	q.exclude = [main.car.get_rid()]
+	var h: Dictionary = main.car.get_world_3d().direct_space_state.intersect_ray(q)
+	return NAN if h.is_empty() else (h["position"] as Vector3).y
+
+
+func _rail_right(d: float) -> bool:
+	var rx: Transform3D = main.track.transform_at_distance(d)
+	var rr := (rx.basis.x * Vector3(1, 0, 1)).normalized()
+	var hw := float(main.track.sample_at(d)["width"]) * 0.5
+	var q := PhysicsRayQueryParameters3D.create(rx.origin + rr * (hw - 0.5) + Vector3.UP * 0.7, rx.origin + rr * (hw + 1.5) + Vector3.UP * 0.7)
+	q.exclude = [main.car.get_rid()]
+	var h: Dictionary = main.car.get_world_3d().direct_space_state.intersect_ray(q)
+	return not h.is_empty() and String((h["collider"] as Node).name).contains("HighwayBarriers")
+
+
+## Poziom 3: kierowca nie zwalnia (limit 90, bez hamowania) - garb odrywa
+## auto albo wjeżdża w pociąg. Fizyka, kierownica jak u bota (PathSteer).
+func _xing_free(p: float, d0: float) -> bool:
+	if drv == null:
+		var gd := GDScript.new()
+		gd.source_code = "extends Node\nvar car\nvar thr := 0.0\nvar steer := 0.0\n" \
+				+ "func _physics_process(_d):\n\tcar.throttle = thr\n\tcar.brake = 0.0\n\tcar.steer = steer\n\tcar.handbrake = 0.0\n"
+		gd.reload()
+		drv = Node.new()
+		drv.set_script(gd)
+		drv.set("car", main.car)
+		drv.process_physics_priority = 5
+		main.car.process_physics_priority = 10
+		main.add_child(drv)
+		free_vin = main.car.speed * 3.6
+	main._grace_t = 1.0
+	for b in main._bots:
+		main.car.add_collision_exception_with(b)
+	_xing_step(p, d0)
+	var info: Dictionary = main.track.lateral_offset(main.car.global_position)
+	if info.is_empty() or not info.has("sample"):
+		return _end()
+	var sm: Dictionary = info["sample"]
+	p = maxf(p, float(sm["dist"]))
+	var off := float(info["offset"]) - float(main.hwy_lane_off(0))
+	var tf: Vector3 = main.track.global_basis * (sm["fwd"] as Vector3)
+	var head_err: float = (-main.car.global_basis.z).signed_angle_to(tf, main.car.global_basis.y)
+	var a: Transform3D = main.track.transform_at_distance(p)
+	var b: Transform3D = main.track.transform_at_distance(p + 10.0)
+	var curve := (-a.basis.z).signed_angle_to(-b.basis.z, Vector3.UP) / 10.0
+	drv.set("steer", PathSteer.steer(main.car, off, head_err, curve))
+	drv.set("thr", 1.0 if main.car.speed * 3.6 < 90.0 else 0.0)
+	if p > d0 - 20.0 and p < d0 + 40.0:
+		var on := 0
+		for w in main.car.wheels:
+			if w.contact:
+				on += 1
+		if on == 0:
+			xing_air += 1.0 / Engine.physics_ticks_per_second
+	if out_dir != "" and pending == "" and not xing_shot_train and (xing_hit or p > d0 - 6.0):
+		xing_shot_train = true
+		var at: Transform3D = main.track.transform_at_distance(d0)
+		_xing_shot("pociag", at.origin - at.basis.z * 25.0 + at.basis.x * 14.0 + Vector3.UP * 6.0, at.origin + Vector3.UP * 1.0)
+	_xing_shots_io()
+	xing_free_t += 1.0 / Engine.physics_ticks_per_second
+	if (p > d0 + 150.0 or xing_free_t > 20.0) and pending == "":
+		return _end()
+	return false
+
+
+## Zapis zrzutu (tryb swobodny wraca z _physics_process przed zwykłym kodem).
+func _xing_shots_io() -> void:
+	if out_dir != "" and pending != "" and f >= pend_f:
+		root.get_viewport().get_texture().get_image().save_png("%s/pulapka_%s_%s.png" % [out_dir, kind, pending])
+		print("zrzut ", pending)
+		pending = ""
+		cam_hold = false

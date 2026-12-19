@@ -1676,6 +1676,7 @@ func _update_segments(delta: float) -> void:
 		return
 	_works_traffic()
 	_update_trains()
+	_update_crossings(delta)
 	if segments == null:
 		segments = SegmentEvents.new(track.segcode, self, track.plan_seed)
 	var t0 := Time.get_ticks_usec()
@@ -1825,6 +1826,192 @@ func _sync_trains(p: float, delta: float) -> void:
 			if t >= 0.5:
 				goal = clampf(tn.front_left / t, tn.v_nom * 0.15, tn.v_nom * 1.6)
 		tn.speed = move_toward(tn.speed, goal, (1.0 if goal > tn.speed else 1.2) * delta)
+
+
+## Przejazd kolejowy (pułapka 8, etap 4b; decyzje inbox 2026-12-18-etap4bc):
+## pociąg jest w TrapPlan.TRAIN_P % przejazdów (z kodu odcinka) i zgrywa się
+## z graczem jak na wiadukcie - na poziomach 0-2 światła zapalają się, gdy
+## gracz ma do toru ~XING_ARRIVE s, czoło pociągu jest na drodze `warn` s
+## później; na poziomie 3 (bez świateł) czoło wjeżdża na drogę XING_LEAD_3 s przed
+## graczem jadącym bez zmiany prędkości - przed tym ostrzega tylko gwizd
+## (whistle s wcześniej) i znak A-10 60 m przed torem. Pociąg ma kolizję przy
+## przejeździe (RailTrain.add_collision). Zapory opadają XING_GATES_AFTER s
+## po włączeniu świateł; światła gasną XING_OPEN_AFTER s po przejechaniu
+## składu. Boty i auta z naprzeciwka stają w kolejce (crossing_slot).
+const XING_SPAWN := 950.0             # [m] czoło najdalej tyle po torze od drogi
+const XING_ARRIVE := 3.0              # [s] gracz od toru, gdy zapalają się światła
+const XING_GATES_AFTER := 3.0
+const XING_OPEN_AFTER := 2.0
+const XING_QUEUE_GAP := 8.5           # [m] miejsca w kolejce
+const XING_DECEL := 3.0               # [m/s²] dojazd do miejsca w kolejce
+## Poziom 3: czoło na drodze tyle s przed graczem jadącym bez zmiany prędkości
+## (skład ~2-4 s na drodze - gracz trafia w jego bok, jeśli nie zahamuje).
+const XING_LEAD_3 := 0.5
+var _xings := {}                      # k -> stan przejazdu
+var xing_trains := 0                  # (test) wypuszczone pociągi
+var xing_arms_hit := 0                # (test) złamane ramiona zapór
+
+
+func _update_crossings(delta: float) -> void:
+	var tp = track.get("traps")
+	if tp == null:
+		return
+	var p := _last_safe_dist
+	for tr in (tp as TrapPlan).traps(p, p + 1500.0):
+		if int(tr["trap"]) == 8 and not _xings.has(int(tr["k"])) and float(tr["d"]) > p + 50.0:
+			_xings[int(tr["k"])] = {"tr": tr, "train": null, "phase": "wait", "lights": false,
+					"gates": false, "t_on": 0.0, "t_off": 0.0, "closed": false, "locked": false,
+					"node": null, "find_t": 0.0, "slots": {}, "slots_onc": {}}
+	for k in _xings.keys():
+		var x: Dictionary = _xings[k]
+		var tr: Dictionary = x["tr"]
+		var d := float(tr["d"])
+		var tn: RailTrain = x["train"] if is_instance_valid(x["train"]) else null
+		if p > d + 800.0 and tn == null:
+			_xings.erase(k)
+			continue
+		var node: RailCrossing = x["node"] if is_instance_valid(x["node"]) else null
+		if node == null:
+			x["find_t"] = float(x["find_t"]) - delta
+			if float(x["find_t"]) <= 0.0:
+				x["find_t"] = 0.5
+				for nd in get_tree().get_nodes_in_group(RailCrossing.GROUP):
+					if int(nd.get_meta("k", -1)) == int(k):
+						node = nd
+				x["node"] = node
+		var lvl := int(tr["level"])
+		var vt: float = (80.0 if bool(tr["freight"]) else 120.0) / 3.6
+		var te := (d - p) / maxf(car.speed, 8.0)
+		match String(x["phase"]):
+			"wait":
+				if not bool(tr["train"]):
+					x["phase"] = "none"
+				else:
+					var tt := _xing_target(tr, te)
+					if d - p < 40.0 or tt * vt < 150.0:
+						x["phase"] = "missed"         # gracz już przy torze - bez pociągu w zasięgu wzroku
+						print("PRZEJAZD: k %d bez pociągu (za blisko: %.0f m, %.1f s)" % [int(k), d - p, tt])
+					elif tt * vt <= XING_SPAWN:
+						tn = _spawn_xing_train(tr, vt, tt)
+						x["train"] = tn
+						x["phase"] = "run"
+			"run":
+				if tn == null:
+					x["phase"] = "gone"
+				else:
+					var eta := tn.front_left / maxf(tn.speed, 1.0)
+					if not bool(x["locked"]):
+						var tt := _xing_target(tr, te)
+						var goal := tn.v_nom
+						if tt >= 0.5:
+							goal = clampf(tn.front_left / tt, tn.v_nom * 0.15, tn.v_nom * 1.6)
+						tn.speed = move_toward(tn.speed, goal, (1.0 if goal > tn.speed else 1.2) * delta)
+						if lvl == 3 and tn.front_left < 150.0:
+							x["locked"] = true
+					if not tn.whistled and tn.front_left > 0.0 and eta <= float(tr["whistle"]):
+						tn.whistle()
+						print("PRZEJAZD: k %d gwizd, pociąg %.0f m od drogi, gracz %.0f m" % [int(k), tn.front_left, d - p])
+					if bool(tr["lights"]) and not bool(x["lights"]) and tn.front_left > 0.0 and eta <= float(tr["warn"]):
+						x["lights"] = true
+						x["locked"] = true
+						x["t_on"] = 0.0
+						print("PRZEJAZD: k %d światła, pociąg za %.1f s, gracz %.0f m (%.1f s)" % [int(k), eta, d - p, te])
+					if bool(x["lights"]):
+						x["t_on"] = float(x["t_on"]) + delta
+						x["gates"] = String(tr["gates"]) != "" and float(x["t_on"]) >= XING_GATES_AFTER
+					x["closed"] = bool(x["lights"]) or (lvl == 3 and tn.front_left > -tn.length - 40.0 and eta <= float(tr["whistle"]))
+					if tn.front_left < -tn.length - 40.0:
+						x["t_off"] = float(x["t_off"]) + delta
+						if float(x["t_off"]) >= XING_OPEN_AFTER:
+							x["phase"] = "gone"
+							print("PRZEJAZD: k %d przejechał, otwarte" % int(k))
+		if String(x["phase"]) != "run":
+			x["lights"] = false
+			x["gates"] = false
+			x["closed"] = false
+		# Zamknięte, dopóki ramiona się nie podniosą (boty i auta z naprzeciwka).
+		if node and node.arm_f > 0.05:
+			x["closed"] = true
+		if not bool(x["closed"]):
+			(x["slots"] as Dictionary).clear()
+			(x["slots_onc"] as Dictionary).clear()
+		if node:
+			node.set_state(bool(x["lights"]), bool(x["gates"]))
+			if node.arm_f > 0.5 and absf(p - d) < 20.0:
+				var nh := node.check_hit(car.global_position)
+				if nh > 0:
+					xing_arms_hit += nh
+					print("PRZEJAZD: k %d złamane ramię zapory (%d)" % [int(k), nh])
+					if car.get_node_or_null("Audio"):
+						car.get_node("Audio").thud(0.35)
+
+
+## Czas [s], w którym czoło pociągu ma być na drodze, przy czasie dojazdu
+## gracza te [s].
+func _xing_target(tr: Dictionary, te: float) -> float:
+	if int(tr["level"]) == 3:
+		return te - XING_LEAD_3
+	return te + float(tr["warn"]) - XING_ARRIVE
+
+
+func _spawn_xing_train(tr: Dictionary, vt: float, tt: float) -> RailTrain:
+	var d := float(tr["d"])
+	var xf: Transform3D = track.transform_at_distance(d)
+	var fh := (-xf.basis.z * Vector3(1, 0, 1)).normalized()
+	var rh := fh.cross(Vector3.UP).normalized()
+	var th := deg_to_rad(float(tr["angle"]))
+	var rdir := (rh * sin(th) + fh * cos(th) * float(tr["skew"])).normalized()
+	var dir := float(tr["train_dir"])
+	var freight := bool(tr["freight"])
+	var n: int = (8 + _bot_rng.randi() % 6) if freight else (3 + _bot_rng.randi() % 3)
+	var tn := RailTrain.new()
+	tn.speed = vt
+	tn.v_nom = vt
+	tn.front_left = vt * tt
+	tn.build(n, freight, dir)
+	tn.run = tn.front_left + tn.length + 1000.0
+	add_child(tn)
+	tn.add_to_group(WorldOrigin.GROUP)
+	tn.global_transform = Transform3D(Basis(rdir, Vector3.UP, rdir.cross(Vector3.UP)),
+			xf.origin + Vector3.UP * 0.08 - rdir * (dir * (tn.front_left + 8.5)))
+	tn.add_collision()
+	tn.add_sound()
+	xing_trains += 1
+	print("POCIĄG: przejazd k %d (%.0f m), %s, %d wagonów, na drodze za %.1f s, gracz %.0f m" % [int(tr["k"]), d,
+			"towarowy" if freight else "osobowy", n, tt, d - _last_safe_dist])
+	return tn
+
+
+## Postój przed zamkniętym przejazdem (boty, auta z naprzeciwka - onc,
+## malejące d): miejsce w kolejce (linia zatrzymania, kolejni co
+## XING_QUEUE_GAP m) albo INF (otwarte, daleko albo za blisko, żeby stanąć
+## przy 4 m/s² - wtedy przejeżdża). id - auto; kolejność wg odległości
+## od linii przy zapisie (nowi z daleka są zawsze dalej).
+func crossing_slot(id: int, dist: float, v: float, onc := false) -> float:
+	for x in _xings.values():
+		if not bool(x["closed"]):
+			continue
+		var line := float(x["tr"]["d"]) + (1.0 if onc else -1.0) * TrapPlan.crossing_gate(x["tr"])
+		var ahead := (dist - line) if onc else (line - dist)
+		if ahead < -1.0 or ahead > 600.0:
+			continue
+		var slots: Dictionary = x["slots_onc" if onc else "slots"]
+		if not slots.has(id):
+			slots[id] = -1.0 if ahead < v * v / 8.0 + 2.0 else ahead
+		var mine := float(slots[id])
+		if mine < 0.0:
+			return INF
+		var rank := 0
+		for o in slots.values():
+			if float(o) >= 0.0 and float(o) < mine:
+				rank += 1
+		return line + (1.0 if onc else -1.0) * XING_QUEUE_GAP * float(rank)
+	return INF
+
+
+## Stan przejazdu k (testy): faza, światła, zapory, pociąg.
+func xing_state(k: int) -> Dictionary:
+	return _xings.get(k, {})
 
 
 func _traffic_ensure() -> void:
@@ -3978,6 +4165,20 @@ func _update_oncoming(delta: float) -> void:
 			continue
 		if o.osk != "":
 			continue                           # scenka: _update_skirmish
+		# Przejazd kolejowy zamknięty (pułapka 8): kolejka przed zaporą po
+		# ich stronie toru, potem rozpędzanie do zapamiętanej prędkości.
+		if not _xings.is_empty() and not o.wrong_way:
+			var xs := crossing_slot(o.get_instance_id(), o.dist, o.v, true)
+			if xs < INF:
+				if o.v_hold < 0.0:
+					o.v_hold = o.v
+				o.v = minf(o.v_hold, sqrt(2.0 * XING_DECEL * maxf(o.dist - xs, 0.0)))
+				if o.dist - o.v * delta < xs:
+					o.v = 0.0
+			elif o.v_hold >= 0.0:
+				o.v = move_toward(o.v, o.v_hold, 2.5 * delta)
+				if o.v >= o.v_hold - 0.01:
+					o.v_hold = -1.0
 		o.dist = o.dist - o.v * delta
 		var d2: float = o.dist
 		# Za graczem jedzie do TrafficZone.BEHIND (300 m, było 150) i znika

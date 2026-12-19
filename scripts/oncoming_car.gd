@@ -28,6 +28,8 @@ var works := false
 var x_cur := NAN
 var min_gap := INF
 var passed := false
+## Prędkość sprzed postoju przed przejazdem kolejowym (-1 = jedzie).
+var v_hold := -1.0
 
 
 func _init(c: StuntCar = null, d := 0.0, speed := 0.0, lane_i := 0.0) -> void:
