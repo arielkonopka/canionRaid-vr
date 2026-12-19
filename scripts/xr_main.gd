@@ -1950,6 +1950,9 @@ func _finish() -> void:
 ## Koniec jazdy na trasie bez końca: skończyły się dźwigi.
 func _game_over() -> void:
 	race_state = Race.FINISHED
+	if _wrong:
+		# _watch_track (a z nim WrongSide.observe) już nie działa.
+		_wrong.clear_hud()
 	var gs := _gs
 	_new_record = false
 	var best := 0.0
@@ -1960,7 +1963,7 @@ func _game_over() -> void:
 			_new_record = true
 		best = gs.best_distance
 	var lines := PackedStringArray(["AUTO ROZBITE" if car.is_wrecked else "KONIEC JAZDY",
-			"odcinek %d   %.2f km" % [track.section_at(_max_dist), score_dist() / 1000.0],
+			"odcinek %d   %.2f km" % [track.section_at(score_dist()), score_dist() / 1000.0],
 			"czas  " + _fmt_time(race_time)])
 	if _new_record:
 		lines.append("NOWY REKORD!")
@@ -1971,7 +1974,7 @@ func _game_over() -> void:
 			else "R / Enter: nowa trasa     Esc: ekran tytułowy")
 	_result_label.text = "\n".join(lines)
 	_result_label.visible = true
-	print("Koniec jazdy: odcinek %d, %.2f km, %s" % [track.section_at(_max_dist), score_dist() / 1000.0, _fmt_time(race_time)])
+	print("Koniec jazdy: odcinek %d, %.2f km, %s" % [track.section_at(score_dist()), score_dist() / 1000.0, _fmt_time(race_time)])
 
 
 ## Nowy przejazd od linii startu: zegar od zera, auto naprawione.

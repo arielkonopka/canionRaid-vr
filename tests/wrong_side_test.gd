@@ -14,7 +14,13 @@ extends SceneTree
 ##     upływu 20 s; auto zjeżdża na swoją jezdnię - bariera wraca widocznie
 ##     (rośnie) i znów ma kolizję;
 ##  6. druga przerwa, auto odjeżdża po złej jezdni daleko za nią (tam
-##     otwiera się następna): pusta przerwa wraca po ~20 s.
+##     otwiera się następna): pusta przerwa wraca po ~20 s;
+##  7. reset() (restart_race): luki zamknięte od razu, bariera z kolizją;
+##  8. ciągła jazda pod prąd przez koniec luki: następna luka przycięta do
+##     poprzedniej (zakresy się nie nakładają), w otwartym odcinku ani
+##     na chwilę nie wraca kolizja (ani przy otwieraniu następnej, ani przy
+##     powrocie poprzedniej), a po powrocie poprzedniej następna dalej
+##     otwarta.
 ## Scena bez _physics_process sceny jazdy (tylko _watch_track,
 ## _keep_track_ahead i WrongSide.step) - bez botów i aut z naprzeciwka.
 ##   godot --headless --xr-mode off -s res://tests/wrong_side_test.gd </dev/null
@@ -37,6 +43,10 @@ var score0 := 0.0
 var t_wrong := 0.0
 var gap := {}
 var d_ret := 0.0
+var g1 := {}
+var g2 := {}
+var probe := 0
+var bad_probe := 0
 
 
 func _initialize() -> void:
@@ -265,12 +275,109 @@ func _physics_process(delta: float) -> bool:
 					var back_ok := barrier_at(float(gap["d0"]) + 100.0)
 					_check(t > WrongSide.OPEN_TIME and t < WrongSide.OPEN_TIME + 6.0 and back_ok and ws.gaps.size() == 1,
 							"pusta luka wraca po czasie: %.1f s, kolizja %s (otwarte luki: %d - przy aucie)" % [t, back_ok, ws.gaps.size()])
-					return _end()
+					# 7: reset (restart_race) przy otwartej luce.
+					gap = (ws.gaps[0] as Dictionary).duplicate() if not ws.gaps.is_empty() else {}
+					ws.reset()
+					_check(ws.gaps.is_empty() and ws._jobs.is_empty() and not ws._label.visible, "reset(): luki i napis usunięte")
+					gap["reset_f"] = f
+					phase = "reset"
+					t = 0.0
 				if t > WrongSide.OPEN_TIME + 8.0:
 					_check(false, "bariera nie wróciła po %.0f s" % t)
 					return _end()
 			elif t > 4.0:
 				_check(false, "druga przerwa się nie otworzyła")
+				return _end()
+		"reset":
+			drive(delta)
+			if f > int(gap["reset_f"]) + 3:
+				var holes := 0
+				if gap.has("d0"):
+					for x in range(int(gap["d0"]) + 10, int(gap["d1"]) - 10, 20):
+						if not barrier_at(float(x)):
+							holes += 1
+				_check(gap.has("d0") and holes == 0, "po reset() bariera z kolizją w całej luce (%d dziur)" % holes)
+				D = -1.0
+				phase = "scan"
+				t = 0.0
+		"scan":
+			# 8: miejsce z ciągłą barierą na ~800 m (jak w setup).
+			target_v = 0.0
+			drive(delta)
+			if f % 10 != 0:
+				return false
+			var c_d := float(tr.lateral_offset(car.global_position)["sample"]["dist"])
+			if D < 0.0:
+				D = c_d + 400.0
+			else:
+				D += 100.0
+			if D > c_d + 6000.0:
+				_check(false, "brak odcinka z barierą na 800 m")
+				return _end()
+			tr.update_progress(D)
+			for k in range(-150, 800, 15):
+				if tr.sample_at(D + k).is_empty() or not barrier_at(D + k):
+					return false
+			place_at(D, -(2.0 * hw + med))
+			target_off = -(2.0 * hw + med)
+			target_v = 22.0
+			steer_lim = 1.0
+			print("ciągła jazda pod prąd od %.0f m" % D)
+			phase = "cont"
+			t = 0.0
+		"cont":
+			var info := drive(delta)
+			var c_d := float(info["sample"]["dist"])
+			if f % 30 == 0:
+				tr.update_progress(c_d)
+			# Zakresy otwartych luk nigdy się nie nakładają.
+			for i in range(ws.gaps.size()):
+				for j in range(i + 1, ws.gaps.size()):
+					for ra in ws.gaps[i]["ranges"]:
+						for rb in ws.gaps[j]["ranges"]:
+							if minf(ra.y, rb.y) - maxf(ra.x, rb.x) > 0.01:
+								_check(false, "luki się nakładają: %s i %s" % [ra, rb])
+								return _end()
+			if g1.is_empty() and not ws.gaps.is_empty():
+				g1 = ws.gaps[0]
+				print("luka 1: %.0f-%.0f m" % [g1["d0"], g1["d1"]])
+			elif not g1.is_empty() and g2.is_empty():
+				for g in ws.gaps:
+					if g != g1:
+						g2 = g
+						print("luka 2: %.0f-%.0f m (auto na %.0f m, luka 1 %s)" % [g2["d0"], g2["d1"], c_d, g1["state"]])
+						_check(float(g2["d0"]) >= float(g1["d1"]) - 0.01 and c_d - float(g2["d0"]) < 10.0,
+								"luka 2 przycięta do końca luki 1 (%.0f >= %.0f)" % [g2["d0"], g1["d1"]])
+			# Otwarty odcinek luki 1 (ostatnie 100 m - tam nowa luka
+			# zachodziłaby na starą): bez kolizji, póki luka 1 otwarta.
+			if not g1.is_empty() and g1["state"] == "open" and f % 4 == 0:
+				for x in range(int(g1["d1"]) - 90, int(g1["d1"]) - 5, 20):
+					probe += 1
+					if barrier_at(float(x)):
+						bad_probe += 1
+			# Po powrocie luki 1 (i 3 klatkach): luka 1 z kolizją, luka 2 dalej bez.
+			if not g2.is_empty() and not (g1 in ws.gaps) and not g1.has("gone_f"):
+				g1["gone_f"] = f
+				print("luka 1 wróciła po %.1f s (auto %.0f m za jej końcem)" % [t, c_d - float(g1["d1"])])
+			if g1.has("gone_f") and f > int(g1["gone_f"]) + 3:
+				_check(probe > 20 and bad_probe == 0, "luka 1 otwarta bez przerwy: kolizja w %d/%d sprawdzeń" % [bad_probe, probe])
+				var back := 0
+				var n := 0
+				for x in range(int(g1["d0"]) + 10, int(g1["d1"]) - 5, 20):
+					n += 1
+					if barrier_at(float(x)):
+						back += 1
+				var open2 := 0
+				var n2 := 0
+				for x in range(int(g2["d0"]) + 5, int(g2["d0"]) + 90, 20):
+					n2 += 1
+					if not barrier_at(float(x)):
+						open2 += 1
+				_check(back == n and (g2 in ws.gaps) and open2 == n2,
+						"luka 1 z kolizją (%d/%d), luka 2 (%s) dalej otwarta (%d/%d)" % [back, n, g2["state"], open2, n2])
+				return _end()
+			if t > 60.0:
+				_check(false, "ciągła jazda: luka 1 nie wróciła w 60 s (luka 1 %s, luka 2 %s)" % [g1.get("state", "-"), g2.get("state", "-")])
 				return _end()
 	return false
 

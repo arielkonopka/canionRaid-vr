@@ -98,6 +98,8 @@ var ram_v0 := 0.0
 var ram_state := ""
 # most_waski
 var deck_n := 0
+## Bariera w pasie rozdziału na pomoście nie otwiera się (WrongSide): -1 nie sprawdzone.
+var deck_median_open := -1
 var deck_w_dev := 0.0
 var lane_dev := 0.0
 var rail_far := 0.0
@@ -388,6 +390,11 @@ func _physics_process(_delta: float) -> bool:
 				onc_room = minf(onc_room, minf(o_in - (ox + 0.95), (ox - 0.95) - (o_in - 2.0 * whw)))
 		if p > d0 + 10.0 and p < d1 - 10.0:
 			deck_n += 1
+			if deck_median_open < 0:
+				# Zła jezdnia: na wąskim moście pas rozdziału zamykają też
+				# balustrady - beton zostaje, luka go omija.
+				var mc = main.track._chunk_for(p)
+				deck_median_open = 1 if mc and mc.median_has(maxf(d0, mc.dist_range().x), minf(d1, mc.dist_range().y)) else 0
 			var hw := float(main.track.sample_at(p + 10.0)["width"]) * 0.5
 			deck_w_dev = maxf(deck_w_dev, absf(hw * 2.0 - 2.0 * lw))
 			lane_dev = maxf(lane_dev, maxf(absf(main.hwy_lane_at(0, p) - lw * 0.5), absf(main.hwy_lane_at(1, p) + lw * 0.5)))
@@ -851,6 +858,7 @@ func _end() -> bool:
 			var lw2 := float(tr["lane_w"])
 			_check(deck_n > 0 and deck_w_dev < 0.05, "jezdnia na pomoście 2 x %.2f m bez pobocza (odchyłka %.3f m)" % [lw2, deck_w_dev])
 			_check(lane_dev < 0.05, "osie pasów botów na pomoście +-%.2f m (odchyłka %.3f m)" % [lw2 * 0.5, lane_dev])
+			_check(deck_median_open == 0, "zła jezdnia: bariera pasa rozdziału na pomoście się nie otwiera (%d)" % deck_median_open)
 			_check(rail_miss == 0 and rail_far <= 0.3, "balustrada z kolizją przy krawędzi pasa (%.2f m dalej, %d braków)" % [rail_far, rail_miss])
 			var tpl2 := float(tr["taper"])
 			_check(signs.has("A-12c") and absf(float(signs["A-12c"]) - (d0 - tpl2 - sd3)) < 5.0

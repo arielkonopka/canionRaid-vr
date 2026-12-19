@@ -2261,6 +2261,7 @@ func _build_highway() -> void:
 	var terrain := PackedVector3Array()
 	var prev := {}
 	_median_segs.clear()
+	_median_mid.clear()
 	_median_blocks.clear()
 	_median_bodies.clear()
 	_median_mi = null
@@ -2383,9 +2384,14 @@ func _build_highway() -> void:
 # --------------------------------------------------------------------------
 
 ## Kawałki bariery: [d początku, d końca, 8 punktów (lewa/prawa ściana,
-## dół i góra na obu końcach), rh, trójkąty, normalne]. Stałe przerwy (roboty, median_gap)
-## i tunele nie mają kawałków.
+## dół i góra na obu końcach), rh, trójkąty, normalne, stały]. Stałe
+## przerwy (roboty, median_gap) i tunele nie mają kawałków; "stały" (wąski
+## most, pułapka 10 - tam pas rozdziału zamykają też balustrady) nigdy się
+## nie otwiera. Kawałek należy do zakresu dystansu, gdy jego środek leży
+## w [d0, d1) - sąsiednie zakresy dzielą kawałki bez nakładania.
 var _median_segs: Array = []
+## Środki kawałków (d), rosnąco - wyszukiwanie zakresu przez bsearch.
+var _median_mid := PackedFloat64Array()
 ## Chwilowo otwarte zakresy dystansu (Vector2 d0, d1) - bez siatki i kolizji.
 var _median_open: Array[Vector2] = []
 ## Kolizja w blokach po MEDIAN_BLOCK m (przy otwarciu przebudowa tylko
@@ -2408,52 +2414,66 @@ func _median_seg(q: Dictionary, p: Dictionary, rh: Vector3) -> void:
 	_median_tris(verts, normals, seg)
 	seg.append(verts)
 	seg.append(normals)
+	seg.append(bool(q.get("nr", false)) or bool(p.get("nr", false)))
 	_median_segs.append(seg)
+	_median_mid.append((float(q["d"]) + float(p["d"])) * 0.5)
 
 
-func _median_seg_open(seg: Array) -> bool:
+func _median_seg_open(i: int) -> bool:
+	if _median_segs[i][6]:
+		return false
+	var m := _median_mid[i]
 	for r in _median_open:
-		if float(seg[1]) > r.x and float(seg[0]) < r.y:
+		if m >= r.x and m < r.y:
 			return true
 	return false
 
 
+## Indeksy kawałków [od, do) o środku w [d0, d1).
+func _median_span(d0: float, d1: float) -> Vector2i:
+	return Vector2i(_median_mid.bsearch(d0), _median_mid.bsearch(d1))
+
+
 ## Trójkąty kawałka bariery `seg` (te same wierzchołki dla siatki i kolizji;
-## przód zgodnie z ruchem wskazówek zegara jak w _quad_facing).
+## przód zgodnie z ruchem wskazówek zegara jak w _quad_facing). Normalne na
+## górnych krawędziach uśrednione (ściana + wierzch), jak dawniej
+## z generate_normals - zaokrąglona krawędź zamiast ostrej.
 func _median_tris(verts: PackedVector3Array, normals: PackedVector3Array, seg: Array) -> void:
 	var v: PackedVector3Array = seg[2]
 	var rh: Vector3 = seg[3]
-	for qd in [[v[0], v[1], v[2], v[3], -rh], [v[4], v[5], v[6], v[7], rh], [v[3], v[2], v[6], v[7], Vector3.UP]]:
-		var p0: Vector3 = qd[0]
-		var p1: Vector3 = qd[1]
-		var p2: Vector3 = qd[2]
-		var p3: Vector3 = qd[3]
-		var fc: Vector3 = qd[4]
-		var n := (p2 - p0).cross(p1 - p0)
-		if n.dot(fc) < 0.0:
-			var t := p1
-			p1 = p3
-			p3 = t
-		var nn := (p1 - p0).cross(p2 - p0).normalized()
-		if nn.dot(fc) < 0.0:
-			nn = -nn
-		verts.append_array(PackedVector3Array([p0, p1, p2, p0, p2, p3]))
-		for i in range(6):
-			normals.append(nn)
+	var nl := _face_n(v[0], v[1], v[2], -rh)
+	var nr := _face_n(v[4], v[5], v[6], rh)
+	var nt := _face_n(v[3], v[2], v[6], Vector3.UP)
+	var el := (nl + nt).normalized()
+	var er := (nr + nt).normalized()
+	_median_quad(verts, normals, [v[0], v[1], v[2], v[3]], [nl, nl, el, el], -rh)
+	_median_quad(verts, normals, [v[4], v[5], v[6], v[7]], [nr, nr, er, er], rh)
+	_median_quad(verts, normals, [v[3], v[2], v[6], v[7]], [el, el, er, er], Vector3.UP)
 
 
-## Kawałki w [d0, d1]; inside: 0 - tylko poza otwartymi zakresami,
-## 1 - tylko w nich, 2 - wszystkie. Wynik [wierzchołki, normalne].
-func _median_fill(idx: PackedInt32Array, d0: float, d1: float, inside: int) -> Array:
+func _face_n(a: Vector3, b: Vector3, c: Vector3, fc: Vector3) -> Vector3:
+	var n := (b - a).cross(c - a).normalized()
+	return -n if n.dot(fc) < 0.0 else n
+
+
+func _median_quad(verts: PackedVector3Array, normals: PackedVector3Array, pts: Array, ns: Array, fc: Vector3) -> void:
+	var o := [0, 1, 2, 0, 2, 3]
+	var p0: Vector3 = pts[0]
+	if (pts[2] - p0).cross(pts[1] - p0).dot(fc) < 0.0:
+		o = [0, 3, 2, 0, 2, 1]
+	for k in o:
+		verts.append(pts[k])
+		normals.append(ns[k])
+
+
+## Kawałki z listy `idx` poza otwartymi zakresami. Wynik [wierzchołki, normalne].
+func _median_fill(idx: PackedInt32Array) -> Array:
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	for i in idx:
+		if _median_seg_open(i):
+			continue
 		var seg: Array = _median_segs[i]
-		if float(seg[1]) <= d0 or float(seg[0]) >= d1:
-			continue
-		var op := _median_seg_open(seg)
-		if (inside == 1 and not op) or (inside == 0 and op):
-			continue
 		verts.append_array(seg[4])
 		normals.append_array(seg[5])
 	return [verts, normals]
@@ -2491,7 +2511,7 @@ func _build_median_barrier(changed := Vector2(-INF, INF)) -> void:
 				_median_blocks.append(PackedInt32Array())
 				_median_bodies.append(null)
 			_median_blocks[b].append(i)
-	var vn := _median_fill(_median_all(), -INF, INF, 0)
+	var vn := _median_fill(_median_all())
 	if not is_instance_valid(_median_mi):
 		_median_mi = MeshInstance3D.new()
 		_median_mi.name = "MedianBarrier"
@@ -2512,7 +2532,7 @@ func _build_median_barrier(changed := Vector2(-INF, INF)) -> void:
 			remove_child(old)
 			old.queue_free()
 		_median_bodies[b] = null
-		var faces: PackedVector3Array = _median_fill(idx, -INF, INF, 0)[0]
+		var faces: PackedVector3Array = _median_fill(idx)[0]
 		if faces.is_empty():
 			continue
 		# Nazwa z "HighwayBarriers" - testy rozpoznają barierki po nazwie
@@ -2523,7 +2543,8 @@ func _build_median_barrier(changed := Vector2(-INF, INF)) -> void:
 
 ## Otwiera (open = true) albo zamyka zakres [d0, d1] bariery pasa rozdziału:
 ## przebudowa siatki kawałka i kolizji bloków w zakresie (raz na
-## otwarcie / zamknięcie).
+## otwarcie / zamknięcie). Otwarte zakresy nie mogą się nakładać (WrongSide
+## przycina nową lukę do starych).
 func set_median_open(d0: float, d1: float, open: bool) -> void:
 	var r := Vector2(d0, d1)
 	if open:
@@ -2537,40 +2558,55 @@ func set_median_open(d0: float, d1: float, open: bool) -> void:
 	_build_median_barrier(r)
 
 
-## Oś bariery (środek podstawy, układ kawałka) w [d0, d1] - linia, przy
+## Oś bariery (środek podstawy, układ kawałka) w [d0, d1) - linia, przy
 ## której auto "stoi w luce" (WrongSide nie zamyka wtedy przerwy).
 func median_line(d0: float, d1: float) -> PackedVector3Array:
 	var out := PackedVector3Array()
-	for seg in _median_segs:
-		if float(seg[1]) <= d0 or float(seg[0]) >= d1:
-			continue
-		var v: PackedVector3Array = seg[2]
+	var sp := _median_span(d0, d1)
+	for i in range(sp.x, sp.y):
+		var v: PackedVector3Array = _median_segs[i][2]
 		if out.is_empty():
 			out.append((v[0] + v[4]) * 0.5)
 		out.append((v[1] + v[5]) * 0.5)
 	return out
 
 
-## Kawałek bariery z zakresu [d0, d1] jako osobny węzeł (siatka + ciało
+## Czy w [d0, d1) jest bariera do otwarcia (bez kawałków stałych).
+func median_has(d0: float, d1: float) -> bool:
+	var sp := _median_span(d0, d1)
+	for i in range(sp.x, sp.y):
+		if not _median_segs[i][6]:
+			return true
+	return false
+
+
+## Kawałek bariery z zakresu [d0, d1) jako osobny węzeł (siatka + ciało
 ## kolizji "HighwayBarriersGap") - widoczne znikanie i powrót (WrongSide
 ## przesuwa go w dół i miga, podmieniając material_override siatki).
-## null = brak bariery w zakresie.
+## Bez kawałków stałych (wąski most). null = brak bariery do otwarcia.
 func median_piece(d0: float, d1: float) -> Node3D:
-	var vn := _median_fill(_median_all(), d0, d1, 2)
-	var faces: PackedVector3Array = vn[0]
-	if faces.is_empty():
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var sp := _median_span(d0, d1)
+	for i in range(sp.x, sp.y):
+		var seg: Array = _median_segs[i]
+		if seg[6]:
+			continue
+		verts.append_array(seg[4])
+		normals.append_array(seg[5])
+	if verts.is_empty():
 		return null
 	var root := Node3D.new()
 	root.name = "MedianGapPiece"
 	var mi := MeshInstance3D.new()
-	mi.mesh = _median_mesh(vn)
+	mi.mesh = _median_mesh([verts, normals])
 	root.add_child(mi)
 	var body := StaticBody3D.new()
 	body.name = "HighwayBarriersGap"
 	body.set_meta("surface", "rock")
 	body.set_meta("grip", 0.55)
 	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(faces)
+	shape.set_faces(verts)
 	var cs := CollisionShape3D.new()
 	cs.shape = shape
 	body.add_child(cs)

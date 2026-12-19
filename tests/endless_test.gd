@@ -121,7 +121,7 @@ func _physics_process(delta: float) -> bool:
 			main.workshop_choose(main.ws_exit_index())
 		return false
 	if main.race_state == main.Race.FINISHED:
-		print("KONIEC po %.0f s: odcinek %d, %.2f km, stan auta %d%%" % [t, trk.section_at(main._max_dist), main._max_dist / 1000.0, roundi((1.0 - car.damage["structure"]) * 100)])
+		print("KONIEC po %.0f s: odcinek %d, %.2f km, stan auta %d%%" % [t, trk.section_at(main.score_dist()), main.score_dist() / 1000.0, roundi((1.0 - car.damage["structure"]) * 100)])
 		return true
 	main._watch_track(delta)
 	main._update_bots(delta)
@@ -248,6 +248,6 @@ func _physics_process(delta: float) -> bool:
 			print("    bot: %.0f m przed graczem, %.0f km/h (ograniczenie %.0f), stan %d%%, szał %.1f" % [
 				drv.dist - main._last_safe_dist, b.speed * 3.6, lim, roundi((1.0 - b.damage["structure"]) * 100), drv.rage])
 	if t > limit:
-		print("LIMIT %.0f s: odcinek %d, %.2f km, dźwigi: %d, stan auta %d%%, silnik %d%%" % [t, trk.section_at(main._max_dist), main._max_dist / 1000.0, main.cranes_left, roundi((1.0 - car.damage["structure"]) * 100), roundi(car.damage["engine"] * 100)])
+		print("LIMIT %.0f s: odcinek %d, %.2f km, dźwigi: %d, stan auta %d%%, silnik %d%%" % [t, trk.section_at(main.score_dist()), main.score_dist() / 1000.0, main.cranes_left, roundi((1.0 - car.damage["structure"]) * 100), roundi(car.damage["engine"] * 100)])
 		return true
 	return false
