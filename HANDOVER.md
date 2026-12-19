@@ -4,7 +4,7 @@ Dokument przekazania dla agenta, który nie pamięta wcześniejszych sesji.
 Ma wystarczyć, żeby od razu kontynuować pracę. Zasady utrzymywania
 dokumentu są w `CLAUDE.md`.
 
-Ostatnia aktualizacja: 2026-12-19 (zlecenia z chmury: zła jezdnia, wsteczny przy kierownicy w powietrzu, dłonie manekina)
+Ostatnia aktualizacja: 2026-12-19 (zlecenia z chmury: zła jezdnia, wsteczny, dłonie; poprawka z gogli: dłonie na wieńcu, ręce nie znikają)
 
 ---
 
@@ -1946,6 +1946,29 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   Y krótko ograniczenie skrętu (gogle); TCS też T (PC), Back (pad).
   Y przytrzymany 0,8 s = centrowanie widoku. Zmiana zapisuje się
   w `GameSettings`. Pełne sterowanie w README.
+- **Dłonie na wieńcu** (`scripts/wheel_hands.gd`, `WheelHands`;
+  zgłoszenie z gogli 2026-12-19): przy kierownicy w powietrzu ręka
+  z gripem jest **rysowana na wieńcu** - punkt chwytu = rzut kontrolera
+  na płaszczyznę wieńca w chwili złapania, potem przyklejona do wieńca
+  (obraca się z nim). Rzut co klatkę ślizgałby dłonie, bo wieniec obraca
+  się o kąt linii między rękami, a nie o kąt każdej ręki. Przejście
+  chwyt/puszczenie 0,1 s (smoothstep). Promień: `StuntCar.
+  steering_rim_radius()` (sedan i auta z epoki 0,188 = `SEDAN_RIM_R`),
+  concept ma wieniec w kształcie D - `steering_rim_radii()` 36 promieni
+  z siatki. Cel IK ramion = nadgarstek wyświetlanej dłoni
+  (`PlayerDummy.hand_poses`, układ auta); powtórka zapisuje wyświetlane
+  pozy. Sterowanie bez zmian poza układem wejścia (niżej).
+  - **Przyczyna "ręce znikają"** (nie culling - sprawdzone
+    `instances_cull_aabb`, silnik liczy AABB z pozy szkieletu): cel IK
+    liczony w kroku fizyki z `global_transform` kontrolera, a origin XR
+    stoi na interpolowanej pozie auta z klatki obrazu - przy 30 m/s
+    ramię mijało dłoń o 0,2-0,46 m, skacząc (fizyka 120 Hz, obraz inny),
+    a przy większej prędkości wchodziło za fotel. Teraz pozy kontrolerów
+    w układzie auta (`_track_controllers`: `seat.transform *
+    c.transform`). Te same pozy idą do AirWheel - wcześniej w jeździe
+    dawały fałszywe przyrosty kąta (jedna ręka; dwie przy przechyle).
+    Test `tests/wheel_hands_test.gd` (9 modeli, w `./quest.sh test`),
+    zrzuty `tests/hands_shot.gd` (kontrolery 8 cm za i 5 cm obok wieńca).
 - **Zła jezdnia** (`scripts/wrong_side.gd`, `WrongSide`; zlecenie chmury
   `2026-11-17-zla-jezdnia-decyzja`, zrobione 2026-12-19): auto gracza za
   osią pasa rozdziału, ≥3 koła na ziemi, w pionie, przez 1 s (nie pod
@@ -2890,14 +2913,11 @@ testu znoszenia mały (8,1 cm przy progu 5 cm); bot - `head_err`
 w `bot_driver.gd` liczony 3D `signed_angle_to` (krzywizna już w
 poziomie); nieaktualny komentarz "liniowa na skosach" w
 `highway_generator.gd` (most: smoothstep).
-**Zgłoszenie z gogli 2026-12-19 (w toku)**: przy kierownicy w powietrzu
-"dłonie nigdy nie łapią kierownicy" (sterowanie działa przyzwoicie)
-i "ręce się gubią, czasem łączą się z dłońmi, czasem zupełnie znikają".
-Przyczyna 1: AirWheel czyta tylko kąt między rękami, dłonie są na
-kontrolerach, a wieniec stoi w aucie - zrzuty PC kładły kontroler
-dokładnie na wieńcu, więc tego nie pokazały. Naprawa: przy gripie dłoń
-rysowana na wieńcu pod kątem ręki gracza, IK do niej. Przyczyna 2
-(podejrzenie): cull skinned mesh manekina po AABB pozy spoczynkowej.
+**Zgłoszenie z gogli 2026-12-19 (naprawione, do oceny)**: "dłonie nigdy
+nie łapią kierownicy" i "ręce się gubią / znikają" - opis w sekcji 5
+"Scena jazdy" -> "Dłonie na wieńcu". Do oceny: przejście 0,1 s, czy
+narysowana dłoń nie odjeżdża za bardzo od prawdziwej ręki, lewe
+przedramię zasłania drogę przy obrocie o 120° bez przekładania rąk.
 **Do oceny w goglach (zlecenia 2026-12-19)**: chwyt dłoni (kciuki
 u góry, palce z przodu wieńca; przesunięcie `HAND_OFFSET`, przechył
 `HAND_ROLL_DEG`), wsteczny drążkiem przy kierownicy w powietrzu, zła
@@ -3277,6 +3297,10 @@ Propozycje (do uzgodnienia):
   (2) zatrzask R kasuje się sam przy jeździe do przodu > 4 m/s (próg
   agenta) - zostawić? (3) okienko biegu miga R/A1 do zatrzymania (też
   przy gripie w trybie drążkowym) - pasuje?
+
+- (2026-12-19) Kierownica w powietrzu: pozy kontrolerów idą teraz do
+  AirWheel w układzie auta, nie świata (poprawka błędu - fałszywe
+  przyrosty kąta w jeździe; przeglądy: nie ukryte ułatwienie). Przyjąć?
 
 - (2026-12-19) Zła jezdnia: bariera nie wraca, póki gracz stoi pod prąd
   przy przerwie (decyzja agenta) - w porządku? Na jezdni z naprzeciwka
