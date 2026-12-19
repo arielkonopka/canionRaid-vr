@@ -4,7 +4,8 @@ extends SceneTree
 ## tunel (trasa 1, 61,4 km), wiadukt (32, 5,0 km, pociąg z lewej; na 33
 ## pierwszy wiadukt jest niski - pułapka 7), podjazd (1, 26,6 km, 8%),
 ## estakada (119, 31,4 km, z wiatrem - pułapka 11), tunel_luk (31, 9,8 km;
-## na trasie 26 pierwszy tunel jest prosty), wolny (47, 3,8 km). Gracz jedzie szybko do
+## na trasie 26 pierwszy tunel jest prosty), wolny (49, 3,8 km, 5%; na 47
+## pierwszy podjazd nie ma już pasa dla wolnych - przekroje w zasięgu). Gracz jedzie szybko do
 ## budowli, na niej ~90 km/h prawym pasem. Sprawdza: przejazd bez utraty
 ## życia, woda i filary w scenie, ziemia z dziurą na rzekę (wariant
 ## shadera) przy moście i bez niej daleko, upadek do rzeki po zrzuceniu
@@ -12,7 +13,7 @@ extends SceneTree
 ##   godot --headless --xr-mode off -s res://tests/structure_drive_test.gd -- most </dev/null
 ##   godot --xr-mode off -s res://tests/structure_drive_test.gd -- most KATALOG </dev/null
 
-const KINDS := {"most": [33, 2], "tunel": [1, 1], "wiadukt": [32, 3], "podjazd": [1, 4], "estakada": [119, 6], "tunel_luk": [31, 1], "wolny": [47, 4]}
+const KINDS := {"most": [33, 2], "tunel": [1, 1], "wiadukt": [32, 3], "podjazd": [1, 4], "estakada": [119, 6], "tunel_luk": [31, 1], "wolny": [49, 4]}
 var kind := "most"
 var main
 var f := 0

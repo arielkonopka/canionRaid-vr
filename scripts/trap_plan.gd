@@ -167,6 +167,14 @@ func _make(k: int) -> Dictionary:
 			var z := _structure_in(k, 1)
 			if z.is_empty():
 				return {}
+			# Strefa zwężenia mogła przepaść (plan trasy: stacja, miasto) - bez
+			# niej to nie pułapka (trasa 32, 2026-12-19: znak A-12 bez zwężenia).
+			# Bez StructurePlan w SectionPlan (Python, testy) strefa nie zna
+			# tunelu - tam bez sprawdzenia, jak w tools/trap_plan_sim.py.
+			if sections.structures != null:
+				var sz := sections.zone(k)
+				if sz.is_empty() or int(sz.get("trap", -1)) != 1:
+					return {}
 			tr["d"] = float(z["end"])
 			tr["drop_start"] = float(z["end"]) + float(DROP_GAP[lvl])
 			tr["glare"] = true

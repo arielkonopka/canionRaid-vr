@@ -105,6 +105,8 @@ class TrapPlan:
             z = self._structure_in(k, 1)
             if z is None:
                 return None
+            # (GDScript z SectionPlan.structures sprawdza też, czy strefa
+            # zwężenia powstała - tu SectionPlan nie zna tunelu, jak tam bez niej.)
             tr.update(d=z["end"], drop_start=z["end"] + DROP_GAP[lvl], glare=True)
         elif t == 6:
             # Podjazd odcinka k (SegmentCode wymusza go pułapką 6); jeden na
