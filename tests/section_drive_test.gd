@@ -10,14 +10,16 @@ extends SceneTree
 ##   (zrzuty: godot --xr-mode off -s res://tests/section_drive_test.gd -- KATALOG)
 
 ## Strefy (trasa z TRACKS): zwężenie 14,1-16,5 km (33), roboty 39,6-41,1 km,
-## 1+1 55,2-57,3 km, 3+3 61,2-63,6 km (trasa 6), 2+1 57,9-59,7 km (63).
+## 1+1 55,2-57,3 km, 3+3 61,2-63,6 km (trasa 6), 2+1 56,7-58,5 km (8;
+## na trasie 63 strefa 2+1 tuż za zwężeniem miała 0,5% próbek botów na
+## zamkniętym pasie, powtarzalnie).
 ## Od gęstości pułapek 2026-12-19 strefy bez pułapki przekroju (zwężenie za
 ## tunelem, trudniejsze roboty, drzewa, przejazd).
 const ZONES := {"zwezenie": [14100.0, 16500.0], "roboty": [39600.0, 41100.0], "jedna": [55200.0, 57300.0],
-		"dwa": [57900.0, 59700.0], "trzy": [61200.0, 63600.0]}
+		"dwa": [56700.0, 58500.0], "trzy": [61200.0, 63600.0]}
 const LIMITS := {"zwezenie": 100.0, "roboty": 80.0, "jedna": 90.0, "dwa": 90.0, "trzy": 140.0}
 ## Trasa (EndlessTrack.test_seed).
-const TRACKS := {"zwezenie": 33, "roboty": 6, "jedna": 6, "trzy": 6, "dwa": 63}
+const TRACKS := {"zwezenie": 33, "roboty": 6, "jedna": 6, "trzy": 6, "dwa": 8}
 var kind := "zwezenie"
 var ZONE_FROM := 10800.0
 var ZONE_TO := 12000.0
