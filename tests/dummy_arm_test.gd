@@ -47,6 +47,16 @@ func _wpos(bone: String) -> Vector3:
 func _process(_d: float) -> bool:
 	f += 1
 	if f == 2:
+		# Siatka dłoni pod kontrolerem (zgłoszenie 2026-12-01 "chwyt od
+		# spodu"): obrót właściwy, palce (OBJ -Y) do przodu (-Z), wnętrze
+		# dłoni (OBJ -Z) do środka koła, nadgarstek za dłonią (+Z).
+		for s in ["L", "R"]:
+			var t := PlayerDummy.dummy_hand_transform(s)
+			var inward := -1.0 if s == "R" else 1.0
+			_check(absf(t.basis.determinant() - 1.0) < 1e-4, "dłoń %s - obrót bez lustra" % s)
+			_check((t.basis * Vector3.DOWN).z < -0.9, "dłoń %s - palce do przodu" % s)
+			_check((t.basis * Vector3.FORWARD).x * inward > 0.9, "dłoń %s - wnętrze do środka koła" % s)
+			_check(PlayerDummy.wrist_local(s).z > 0.04, "dłoń %s - nadgarstek za kontrolerem (%.3f)" % [s, PlayerDummy.wrist_local(s).z])
 		for k in range(2):
 			var n := Node3D.new()
 			root.add_child(n)
@@ -59,14 +69,15 @@ func _process(_d: float) -> bool:
 		return false
 	# Co 4 klatki nowy przypadek: kontroler prawej ręki przed barkiem, w dół
 	# i do przodu, na zadanej odległości (wzdłuż -Z kontrolera jest dłoń,
-	# nadgarstek WRIST_BACK za nią).
+	# nadgarstek w PlayerDummy.wrist_local - tam, gdzie siatka dłoni).
 	var c: Array = CASES[mini(step, CASES.size() - 1)]
 	var shoulder := _wpos("upper_arm.R")
 	var reach: float = pd.arm_length(1)
 	var dir := (-car.global_basis.z * 0.8 - car.global_basis.y * 0.5).normalized()
 	var wrist := shoulder + dir * reach * float(c[1])
-	ctrl[1].global_transform = Transform3D(Basis.looking_at(dir, car.global_basis.y), wrist + dir * PlayerDummy.WRIST_BACK)
-	ctrl[0].global_transform = Transform3D(Basis.looking_at(dir, car.global_basis.y), _wpos("upper_arm.L") + dir * reach * 0.7 + dir * PlayerDummy.WRIST_BACK)
+	var cb := Basis.looking_at(dir, car.global_basis.y)
+	ctrl[1].global_transform = Transform3D(cb, wrist - cb * PlayerDummy.wrist_local("R"))
+	ctrl[0].global_transform = Transform3D(cb, _wpos("upper_arm.L") + dir * reach * 0.7 - cb * PlayerDummy.wrist_local("L"))
 	pd.update(0.0, 0.0, 1.0)
 	if (f - 5) % 4 == 3:
 		var hand := hand_ik

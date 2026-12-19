@@ -474,9 +474,9 @@ func _stick_curve(x: float) -> float:
 
 
 ## Żółte dłonie manekina na kontrolerach (gracz też jest manekinem;
-## użytkownik 2026-11-12). Siatki z tools/prepare_dummy_hands.py: -Z od
-## nadgarstka do kłykci, +Y kciuk, zero w środku dłoni - jak póza "grip"
-## kontrolera. Ułożenie do oceny w goglach (bez cieni, lekkie).
+## użytkownik 2026-11-12). Siatki z tools/prepare_dummy_hands.py mają osie
+## pliku OBJ, nie kontrolera - obrót i przesunięcie w
+## PlayerDummy.dummy_hand_transform (kłykcie -Z, kciuk +Y). Bez cieni, lekkie.
 var _player_dummy: PlayerDummy
 
 ## Wibracje kontrolerów (Haptics - logika, tu tylko dane auta i wysyłka).
@@ -519,6 +519,7 @@ func _attach_dummy_hands() -> void:
 		mi.name = "DummyHand"
 		mi.mesh = load(path)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.transform = PlayerDummy.dummy_hand_transform(pair[1])
 		(pair[0] as Node3D).add_child(mi)
 
 

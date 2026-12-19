@@ -8,6 +8,12 @@ kontrolera), dłoń wycięta (kości hand / palm / f_* / thumb), w układzie
 kontrolera Godota: -Z = od nadgarstka do kłykci, +Y = strona kciuka,
 zero w środku dłoni. Zapis: dummy_hand_L.obj, dummy_hand_R.obj (+ .mtl,
 tekstura dummy_texture.png obok).
+
+UWAGA: wierzchołki liczone w osiach Godota, a eksporter OBJ (forward -Z,
+up Y) drugi raz zamienia osie (x, y, z) -> (x, z, -y). W zapisanych plikach
+palce są w -Y, wnętrze dłoni w -Z, nadgarstek w +Y. Gra to kompensuje
+(PlayerDummy.dummy_hand_transform) - po zmianie eksportu trzeba zmienić też
+tamten obrót (objaw złego: dłonie "chwytają kierownicę od spodu").
 """
 import bpy, sys, math, os
 from mathutils import Vector, Matrix
