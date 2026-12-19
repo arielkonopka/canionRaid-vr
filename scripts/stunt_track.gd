@@ -303,13 +303,17 @@ func build() -> void:
 			_build_overpass(float(smp["dist"]) + 50.0)
 	# Ograniczenia prędkości: B-33 przy każdym nowym ograniczeniu, B-34
 	# "koniec ograniczenia" przy powrocie na otwartą drogę (zamiast "100").
-	# A-15 śliska jezdnia przed mokrym fragmentem i lodem.
-	var prev_surf := "dry"
+	# A-15 śliska jezdnia przed mokrym fragmentem i lodem. Plama pułapki 12
+	# ("patch0-3") ma własny znak A-15 z TrapPlan.items w odległości wg
+	# poziomu (drabina zapowiedzi) - drugi znak 30 m przed nią zdradzałby
+	# plamę także na poziomie 3, więc plama liczy się tu jak sucha jezdnia.
+	var prev_slick := false
 	for smp in _samples:
 		var sf: String = smp["surface"]
-		if sf != "dry" and sf != "kicker" and prev_surf == "dry":
+		var slick := sf != "dry" and sf != "kicker" and not sf.begins_with("patch")
+		if slick and not prev_slick:
 			_road_sign(maxf(float(smp["dist"]) - 30.0, float(_samples[0]["dist"]) + 1.0), "slippery")
-		prev_surf = sf
+		prev_slick = slick
 	# Kontynuacja: ograniczenie z końca poprzedniego kawałka (bez zbędnego
 	# znaku na każdym łączeniu odcinków).
 	var prev_lim: float = start_state.get("limit", -1.0)

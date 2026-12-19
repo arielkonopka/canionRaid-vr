@@ -2186,11 +2186,16 @@ func _update_warning(delta: float) -> void:
 		elif m.has("grade"):
 			kind = "climb" if m["grade"] > 0 else "descent"
 			value = absi(m["grade"])
-		elif prev_surf == "dry" and s["surface"] != "dry" and s["surface"] != "kicker":
+		# Plama pułapki 12 ("patch0-3") ma tylko znak A-15 z TrapPlan
+		# (odległość wg poziomu), jak w StuntTrack.build - tu liczy się jak sucha.
+		var surf := String(s["surface"])
+		if surf.begins_with("patch"):
+			surf = "dry"
+		if kind == "" and prev_surf == "dry" and surf != "dry" and surf != "kicker":
 			kind = "slippery"
 		if kind != "":
 			break
-		prev_surf = s["surface"]
+		prev_surf = surf
 	# Pod kolumną postępu (która stoi przy prawej krawędzi mapki).
 	# Niżej niż kolumna tekstu (nie zasłania jej ostatnich linii).
 	var pos := _race_label.position + Vector3(0.02, -0.105, 0.0)
