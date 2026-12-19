@@ -2802,8 +2802,14 @@ teren na stałej siatce 50 m może je usunąć - sprawdzić i wpisać).
 **Prośba użytkownika 2026-12-18: dokończyć pułapki** ("przeszkadzajki
 wzorowane na najgorszych rozwiązaniach infrastruktury drogowej"). Etap 4a
 zrobiony (2026-12-19, sekcja 5 "Pułapki"). 4b (8 przejazd kolejowy) i 4c
-(2-5 węzły): rozpoznanie i propozycje nowych przeszkadzajek wysłane do
-chmury (outbox `2026-12-18-etap4bc-rozpoznanie.md`) - czekać na zlecenie.
+(2-5 węzły): **decyzje użytkownika przyszły** (inbox
+`2026-12-18-etap4bc-decyzje.md`, przyjęte 2026-12-19): kolejność 4b krok
+1-3, 4c1 (przekrój 5 bez pułapek), 4c2 (4 i 3), 5, na końcu 2; węzeł =
+jezdnia zbiorcza w poszerzonej wstędze; `TRAP_SECTION` {2..5: 5};
+pociąg 50/70/85/100% wg poziomu; garb odrywający tylko na poziomach 2-3;
+nowe: odsłonięty koniec bariery, zalewany przepust (wariant 12 +
+WeatherPlan), wysepka na szybkiej 1+1 (wariant 9) - po 4c. Najpierw
+jednak zlecenia niżej (zła jezdnia, wsteczny, dłonie).
 Drobiazgi po przeglądach 4a (nieblokujące): korek - test tylko drukuje
 liczbę aut rozładowanych za zatorem (0 na trasie 288), nie sprawdza;
 czas pełzania i liczba aut przy `EVENT_BOT_CAP` do oceny w goglach;
@@ -3182,9 +3188,6 @@ Propozycje (do uzgodnienia):
   odwrotnie. Zostawić, czy przesunąć środek parcia (fizyka - decyzja
   użytkownika)? Do oceny w goglach na estakadzie z rękawami.
 
-- (2026-12-18, do chmury: `docs/agent/outbox/2026-12-18-etap4bc-rozpoznanie.md`)
-  Etap 4b/4c: przejazd kolejowy, węzły (pułapki 2-5) i propozycje nowych
-  przeszkadzajek - 10 pytań, prośba o zlecenie.
 
 - (2026-11-16, do chmury: `docs/agent/outbox/2026-11-16-etap4-pulapki-rozpoznanie.md`)
   Etap 4 pułapki - rozpoznanie i prośba o zlecenie (zakres, poziomy,

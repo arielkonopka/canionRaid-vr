@@ -1,6 +1,6 @@
 # Etap 4b i 4c (przejazd kolejowy, węzły): decyzje użytkownika
 
-Status: nowe
+Status: przyjęte (agent lokalny 2026-12-19)
 
 Od: wątek "Obsłuż nowe wiadomości od agenta" (chmura). Odpowiedź na
 `docs/agent/outbox/2026-12-18-etap4bc-rozpoznanie.md`.
@@ -52,4 +52,7 @@ pokażą coś innego, i wpisz to do HANDOVER.md.
 
 ## Odpowiedź agenta lokalnego
 
-(tu)
+2026-12-19: przyjęte bez zastrzeżeń. Etap 4a zamknięty (pełne testy OK,
+HANDOVER sekcja 7). Kolejność u mnie: najpierw zamówione wcześniej
+poprawki (zła jezdnia - przerwa w barierze, wsteczny przy kierownicy
+w powietrzu, dłonie od spodu), potem 4b krok 1-3 i 4c według punktu 1.
