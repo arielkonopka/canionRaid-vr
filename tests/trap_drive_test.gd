@@ -45,6 +45,7 @@ var bot: StuntCar = null           # bot przy limicie na łuku (przegląd PR #11
 var bot_off := 0.0                 # najdalej od osi jezdni [m]
 var bot_vmin := INF
 var bot_done := false
+var bot_rage := 0.0                # najwyższy szał bota na łuku (ma być spokojny)
 # luk140
 var drv: Node = null               # wejścia auta po xr_main (process_physics_priority)
 var free_dev := 0.0                # najdalej od środka pasu [m]
@@ -674,11 +675,15 @@ func _gust_window(p: float) -> float:
 ## Bot spokojny przy limicie wjeżdża w łuk przed graczem (lewy pas, gracz
 ## jedzie 20 m/s - bot zostaje w zasięgu fizyki). Ma się wyrobić: hamuje
 ## z profilu krzywizny (BotDriver._calm_speed), bez skoku krzywizny r -> r_end.
+## Poza waśniami gangów (FeudDirector): bot w potyczce nie jest spokojny -
+## gonił wroga 160 km/h i wjechał mu w tył na łuku (4,6-6,0 m od osi);
+## to inny test (feud_play_test), tu sterowanie spokojnego przy limicie.
 func _watch_bot(p: float, d0: float) -> void:
 	if bot == null and p > d0 - 250.0 and not bot_done:
 		main._spawn_bot(p + 60.0, 1, -1.0)
 		if not main._bots.is_empty():
 			bot = main._bots[-1]
+			main.feud.remove_bot(bot.get_instance_id(), main.race_time, false)
 		return
 	if bot == null or bot_done:
 		return
@@ -691,6 +696,7 @@ func _watch_bot(p: float, d0: float) -> void:
 		var bx: Transform3D = main.track.transform_at_distance(bd.dist)
 		bot_off = maxf(bot_off, absf((bot.global_position - bx.origin).dot(bx.basis.x)))
 		bot_vmin = minf(bot_vmin, bot.speed * 3.6)
+		bot_rage = maxf(bot_rage, bd.rage)
 	if bd.dist > d0 + 420.0:
 		bot_done = true
 
@@ -805,8 +811,8 @@ func _end() -> bool:
 				_check(mid_len > mid * 0.4, "przejściówka r -> r_end bez skoku krzywizny (%.0f m, plan %.0f m)" % [mid_len, mid])
 			# Całe auto (pół szerokości ~0,95 m) na jezdni. Bez krzywizny
 			# w sterowaniu bota (BotDriver, przed przeglądem PR #116) 5,9 m.
-			_check(bot_done and bot_off + 0.95 < float(HighwayGenerator.WIDTH) * 0.5,
-					"bot przy limicie wyrabia się na łuku (najdalej %.1f m od osi, najwolniej %.0f km/h)" % [bot_off, bot_vmin])
+			_check(bot_done and bot_rage < 0.05 and bot_off + 0.95 < float(HighwayGenerator.WIDTH) * 0.5,
+					"bot przy limicie wyrabia się na łuku (najdalej %.1f m od osi, najwolniej %.0f km/h, szał %.2f)" % [bot_off, bot_vmin, bot_rage])
 			var want := "curve_r" if int(tr["dir"]) > 0 else "curve_l"
 			var sd := TrapPlan.sign_dist(int(tr["level"]))
 			_check(signs.has(want) and absf(float(signs[want]) - (float(tr["d"]) - sd)) < 5.0,

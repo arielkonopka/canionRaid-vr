@@ -339,8 +339,25 @@ func _drive_step(delta: float) -> void:
 		_tgt_off_s = move_toward(_tgt_off_s, target_off,
 				(ExtremistBrain.LAT_RATE if extremist else LAT_RATE) * delta)
 
+	# Błąd kursu w poziomie auta (rzut na płaszczyznę prostopadłą do "góry"
+	# auta, jak krzywizna niżej): pełny kąt 3D zawierał różnicę pochylenia
+	# auta i toru (ugięcie zawieszenia), a z osi brał tylko znak - na prostej
+	# skakał ±0,23° co krok (przegląd PR #116).
+	var up := car.global_basis.y
 	var fwd := -car.global_basis.z
-	var head_err := fwd.signed_angle_to(best["fwd"], car.global_basis.y)
+	var tf := best["fwd"] as Vector3
+	tf -= up * tf.dot(up)
+	var head_err := fwd.signed_angle_to(tf, up) if tf.length_squared() > 1e-4 else 0.0
+	# Do toru liczy się kierunek jazdy, nie osi nadwozia: w łuku nadwozie
+	# stoi o kąt znoszenia (β ~1°) do środka, a człon kursu z osi nadwozia
+	# kontrował wtedy skręt - spokojny przy limicie zostawał 1,5 m na
+	# zewnątrz pasa na łuku pułapki R 245 (trap_drive_test -- luk). Kierowca
+	# patrzy, dokąd jedzie. Tylko w szybkiej jeździe (przy wolnej kierunek
+	# prędkości jest niepewny); odwrócenie i ekstremista - z osi nadwozia.
+	var course_err := head_err
+	var vh := car.linear_velocity - up * car.linear_velocity.dot(up)
+	if vh.length_squared() > 64.0 and car.speed > 8.0 and tf.length_squared() > 1e-4:
+		course_err = vh.signed_angle_to(tf, up)
 	# Człon toru: wzmocnienie maleje z prędkością (ten sam błąd w metrach to
 	# przy 100 km/h wielokrotnie większe przyspieszenie boczne niż przy 30)
 	# i nie przekracza LAT_GRIP przyczepności - kąt kinematyczny δ = L·a/v².
@@ -361,7 +378,6 @@ func _drive_step(delta: float) -> void:
 	# signed_angle_to daje pełny kąt 3D, a z osi tylko znak - na grzbiecie,
 	# w dołku i na krawędzi rampy pochylenie dawało impulsy skrętu
 	# o losowym znaku (przegląd PR #116).
-	var up := car.global_basis.y
 	var a0 := best["fwd"] as Vector3
 	a0 -= up * a0.dot(up)
 	var a1 := f1 - up * f1.dot(up)
@@ -377,7 +393,7 @@ func _drive_step(delta: float) -> void:
 		if car.steer_assist:
 			full_ff = lerpf(car.max_steer_deg, car.high_speed_steer_deg, clampf(v / car.steer_assist_speed, 0.0, 1.0))
 		ff = -atan(car._wheelbase * curve) / deg_to_rad(full_ff)
-	car.steer = clampf(lat - head_err * 2.5 + ff, -1.0, 1.0) \
+	car.steer = clampf(lat - course_err * 2.5 + ff, -1.0, 1.0) \
 			if car.wheels_on_ground > 0 else 0.0
 	if extremist and car.wheels_on_ground > 0:
 		# 250-300 km/h: sterowanie botów (stałe wzmocnienia) zjeżdżało na
