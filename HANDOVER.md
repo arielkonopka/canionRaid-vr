@@ -2882,8 +2882,15 @@ nie - komfort VR i wydajność na Queście ocenia użytkownik.
   `feud_play`, `extremist_play`, `horn_control`, `bot_rage`,
   `air_wheel_scene`, `title_test`, `respawn_test` (0,00 rad/s) OK;
   `drive_test` 95 x soft/sport/stiff x auto/manual 24,00-24,17 (bez zmian).
+- **Poprawka z gogli (2026-12-19)**: dłonie na wieńcu przy kierownicy
+  w powietrzu i ręce nieodrywające się od dłoni (sekcja 5) - workflow:
+  worktree, dwa przeglądy (poprawność, zrzuty), poprawki (wieniec D
+  conceptu). Testy: `./quest.sh test` OK (z nowym `wheel_hands_test`);
+  `drive_test` 95 x 6 24,00-24,17; `section_drive_test`, `trap_drive_test
+  luk`, `structure_drive_test tunel`, `oncoming_play`, `title_test`,
+  `respawn_test` OK.
 
-## 8. Kolejka zadań Kolejka zadań
+## 8. Kolejka zadań
 
 Kolejność to kolejność próśb użytkownika; zapytaj, od czego zacząć.
 
