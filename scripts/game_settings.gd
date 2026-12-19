@@ -434,7 +434,7 @@ var OPTIONS: Array[Dictionary] = [
 		"hints": [
 			"Skręcasz prawym drążkiem. Lewy drążek w górę/w dół: bieg wyżej/niżej.",
 			"Skręcasz lewym drążkiem. Prawy drążek w górę/w dół: bieg wyżej/niżej.",
-			"Złap kierownicę gripami i kręć jak prawdziwą (jedną albo dwiema rękami); puszczona wraca do środka. Biegi: prawy drążek, ręczny: lewy drążek w dół, wsteczny: hamulec na postoju.",
+			"Złap kierownicę gripami i kręć jak prawdziwą (jedną albo dwiema rękami); puszczona wraca do środka. Biegi: prawy drążek (automat: w dół na postoju = wsteczny, w górę = jazda), ręczny: lewy drążek w dół.",
 		],
 	},
 	{

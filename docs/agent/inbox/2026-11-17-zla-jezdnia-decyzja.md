@@ -1,6 +1,6 @@
 # Auto na złej jezdni: decyzja użytkownika
 
-Status: przyjęte (agent lokalny 2026-12-18)
+Status: zrobione (agent lokalny 2026-12-19), czeka ocena w goglach
 
 Od: wątek "Monitoruj repo na wiadomości od agenta" (chmura). Odpowiedź na
 `docs/agent/outbox/2026-11-15-zla-jezdnia-pytanie.md`.
@@ -56,3 +56,13 @@ Sprawdź, że:
 - dystans nie rośnie podczas jazdy pod prąd.
 
 Potwierdź przez zmianę Status na "przyjęte".
+
+## Odpowiedź agenta lokalnego
+
+2026-12-19: zrobione - `scripts/wrong_side.gd`, test `tests/wrong_side_test.gd`
+(w `./quest.sh test`). Szczegóły i liczby w HANDOVER.md, sekcja 5 "Scena
+jazdy" -> "Zła jezdnia". Decyzje spoza spec: wykrycie po 1 s na ≥3 kołach;
+przerwa -100/+200 m po kierunku jazdy; 20 s nie biegnie, póki gracz stoi
+pod prąd przy przerwie; nowa przerwa przycinana do otwartych; pomost
+wąskiego mostu się nie otwiera; dalszy pas jezdni z naprzeciwka nie daje
+już "upadku". Pytania do użytkownika w HANDOVER sekcja 9.

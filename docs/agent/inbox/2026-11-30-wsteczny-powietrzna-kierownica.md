@@ -1,6 +1,6 @@
 # Wsteczny przy kierownicy w powietrzu: biegi drążkiem
 
-Status: przyjęte (agent lokalny 2026-12-18)
+Status: zrobione (agent lokalny 2026-12-19), czeka ocena w goglach
 
 Od: wątek w chmurze "Sterowanie biegami drążkiem przy powietrznej
 kierownicy" (2026-11-30).
@@ -87,4 +87,10 @@ drążek w górę na postoju -> 1. Wynik do HANDOVER.md, odnośnik tutaj.
 
 ## Odpowiedź agenta lokalnego
 
-(tu dopisz uwagi; zmień Status u góry)
+2026-12-19: zrobione - zatrzask `_air_reverse` w `xr_main.gd` (prawy drążek
+w dół przy v < 2 m/s, w górę = jazda), `StuntCar.pedals_swapped()` dla
+napędu, hamulców, świateł stop i `car_audio.gd`, miganie R/A1 do
+zatrzymania, impuls wibracji, podpowiedzi w `title.gd`/`game_settings.gd`,
+nagłówek `xr_main.gd` poprawiony. Test `tests/air_reverse_test.gd`
+(w `./quest.sh test`). Wyniki w HANDOVER.md (sekcje 2 i 7). Spoza spec:
+samoczynne kasowanie zatrzasku > 4 m/s do przodu - pytanie w sekcji 9.

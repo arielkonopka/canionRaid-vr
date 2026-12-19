@@ -1,7 +1,12 @@
 extends SceneTree
 ## Zrzuty kierownicy w powietrzu z dłońmi manekina (wymaga okna, bez gogli):
-## dłonie ustawione na wieńcu na 9:00 i 3:00 jak kontrolery w gripie,
-## kierownica prosto i obrócona o 60° w prawo.
+## węzły-kontrolery w aim pose trzymanej na wieńcu (9:00 i 3:00: -Z do
+## przodu, +Y wzdłuż wieńca do góry, X w prawo kierownicy), pod nimi dłonie
+## z PlayerDummy.dummy_hand_transform - ta sama funkcja co w grze.
+## Kierownica prosto i obrócona o 60° w prawo.
+## Kryterium (zgłoszenie użytkownika 2026-12-01 "chwyt od spodu"): kciuki
+## u góry wieńca, kłykcie do przodu, wnętrza dłoni do środka koła, palce
+## obejmują wieniec od zewnątrz i z przodu, nadgarstki od kierowcy.
 ##   godot --xr-mode off --resolution 960x600 -s res://tests/hands_shot.gd -- KATALOG </dev/null
 
 var main
@@ -9,8 +14,24 @@ var car: StuntCar
 var cam: Camera3D
 var f := 0
 var out := "/tmp"
-var hands: Array[MeshInstance3D] = []
-const SHOTS := [["fotel_prosto", 0.0, "eye"], ["fotel_60", 60.0, "eye"], ["bok_60", 60.0, "side"]]
+var ctrl: Array[Node3D] = []
+## Promień osi wieńca sedana (stunt_car.gd, _ip_ring 0,188).
+const RIM_R := 0.188
+## Klatki na ujęcie: tekstura viewportu pokazuje obraz z opóźnieniem (przy
+## 12 klatkach zrzut łapał poprzednie ujęcie, okno w tle na Waylandzie).
+const HOLD := 40
+## [nazwa, kąt kierownicy, ujęcie]
+## Ujęcia "s_" - studio (bez auta, samo koło). _studio_setup chowa main
+## i go nie przywraca, więc ujęcia studio muszą być na końcu listy (ujęcie
+## z autem po studyjnym dałoby pustą scenę).
+const SHOTS := [["fotel_prosto", 0.0, "eye"], ["fotel_60", 60.0, "eye"], ["bok_60", 60.0, "side"],
+		["bok_prosto", 0.0, "side"],
+		["studio_kierowca", 0.0, "s_driver"], ["studio_kierowca_60", 60.0, "s_driver"],
+		["studio_gora", 0.0, "s_top"], ["studio_przod", 0.0, "s_front"], ["studio_prawa", 0.0, "s_right"],
+		["studio_prawa_gora", 0.0, "s_right_top"], ["studio_prawa_kierowca", 0.0, "s_right_driver"],
+		["studio_prawa_srodek", 0.0, "s_right_in"], ["studio_lewa", 0.0, "s_left"],
+		["studio_dol", 0.0, "s_below"]]
+const STUDIO_C := Vector3(0.0, 300.0, 0.0)
 
 
 func _initialize() -> void:
@@ -23,12 +44,20 @@ func _initialize() -> void:
 	car = main.get_node("Car")
 	cam = Camera3D.new()
 	cam.fov = 70.0
+	cam.near = 0.01
+	# Bez bryły modelu z epoki (jak kamera gry z kokpitu,
+	# StuntCar.STYLE_BODY_LAYER) - inaczej kamera stoi w jej wnętrzu.
+	cam.set_cull_mask_value(10, false)
 	root.add_child(cam)
 	for s in ["L", "R"]:
+		var c := Node3D.new()
+		c.name = "Ctrl" + s
+		root.add_child(c)
 		var mi := MeshInstance3D.new()
 		mi.mesh = load("res://models/dummy/dummy_hand_%s.obj" % s)
-		root.add_child(mi)
-		hands.append(mi)
+		mi.transform = PlayerDummy.dummy_hand_transform(s)
+		c.add_child(mi)
+		ctrl.append(c)
 
 
 func _process(_d: float) -> bool:
@@ -36,37 +65,110 @@ func _process(_d: float) -> bool:
 	main.set_physics_process(false)
 	if f < 60:
 		return false
-	var i := (f - 60) / 12
+	var i := (f - 60) / HOLD
 	if i >= SHOTS.size():
 		return true
 	var sh: Array = SHOTS[i]
-	var fr: Array = car.steering_frame()
-	var c: Vector3 = fr[0]
-	var r: Vector3 = fr[1]
-	var u: Vector3 = fr[2]
-	var ax := r.cross(u)
+	var studio := str(sh[2]).begins_with("s_")
+	if studio and main.visible:
+		_studio_setup()
+	var c: Vector3
+	var r: Vector3
+	var u: Vector3
+	if studio:
+		c = STUDIO_C
+		r = Vector3.RIGHT
+		u = Vector3.UP
+	else:
+		var fr: Array = car.steering_frame()
+		c = fr[0]
+		r = fr[1]
+		u = fr[2]
+		car.steering_wheel_deg = float(sh[1])
+		car._visual_step(0.0)
+	var ax := r.cross(u)                         # do kierowcy
 	var th := deg_to_rad(float(sh[1]))
-	car.steering_wheel_deg = float(sh[1])
-	car._visual_step(0.0)
 	var rr := r * cos(th) - u * sin(th)         # obrót zgodny z zegarem z widoku kierowcy
 	var uu := u * cos(th) + r * sin(th)
+	if studio:
+		_rim.global_transform = Transform3D(Basis(rr, ax, -uu), c)   # oś torusa (Y) = oś kolumny
 	for k in range(2):
 		var side := -1.0 if k == 0 else 1.0
-		var p := c + rr * side * 0.19
-		# Dłoń w gripie: palce (-Z) wzdłuż wieńca do góry tarczy, kciuk (+Y)
-		# w stronę kierowcy - przybliżenie póz kontrolera trzymanego na wieńcu.
-		var z := -uu
-		var y := ax
-		var x := y.cross(z).normalized()
-		hands[k].global_transform = Transform3D(Basis(x, y, z), p)
-	var eye: Vector3 = car.seat.global_position
+		# Aim pose kontrolera trzymanego na wieńcu: -Z do przodu (od
+		# kierowcy), +Y wzdłuż wieńca do góry, X w prawo kierownicy.
+		ctrl[k].global_transform = Transform3D(Basis(rr, uu, ax), c + rr * side * RIM_R)
 	cam.current = true
-	if sh[2] == "eye":
-		cam.global_position = eye
-		cam.look_at(c + u * 0.05 - ax * 0.0, car.global_basis.y)
+	if studio:
+		cam.fov = 40.0
+		var pr := c + r * RIM_R                  # prawa dłoń (prosto)
+		match sh[2]:
+			"s_driver":
+				_look(c + ax * 0.75 + u * 0.15, c, u)
+			"s_top":
+				_look(c + u * 0.7 + ax * 0.05, c, -ax)
+			"s_front":
+				_look(c - ax * 0.75 + u * 0.1, c, u)
+			"s_right":
+				_look(pr + r * 0.45 + u * 0.05, pr, u)
+			"s_right_top":
+				_look(pr + r * 0.25 + u * 0.3 + ax * 0.1, pr, u)
+			"s_right_driver":
+				_look(pr + ax * 0.4 + r * 0.05 + u * 0.08, pr, u)
+			"s_right_in":
+				_look(c + r * 0.02 + ax * 0.12 + u * 0.06, pr, u)
+			"s_left":
+				_look(c - r * (RIM_R + 0.45) + u * 0.05, c - r * RIM_R, u)
+			"s_below":
+				_look(c - u * 0.7 + ax * 0.05, c, -ax)
 	else:
-		cam.global_position = c + car.global_basis.x * -0.9 + car.global_basis.y * 0.25 + car.global_basis.z * 0.1
-		cam.look_at(c, car.global_basis.y)
-	if (f - 60) % 12 == 10:
+		var b: Basis = car.global_basis
+		var eye: Vector3 = car.seat.global_position
+		match sh[2]:
+			"eye":
+				_look(eye, c + u * 0.05, b.y)
+			"side":
+				_look(c + b.x * -0.9 + b.y * 0.25 + b.z * 0.1, c, b.y)
+	if (f - 60) % HOLD == HOLD - 2:
 		root.get_viewport().get_texture().get_image().save_png("%s/dlonie_%s.png" % [out, sh[0]])
 	return false
+
+
+func _look(from: Vector3, at: Vector3, up: Vector3) -> void:
+	cam.global_position = from
+	cam.look_at(at, up)
+
+
+## Studio: samo koło (wieniec), dłonie i światło na jasnym tle, z dala od
+## sceny jazdy - żeby kokpit nie zasłaniał chwytu.
+var _rim: MeshInstance3D
+func _studio_setup() -> void:
+	main.visible = false
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.55, 0.6, 0.68)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.5, 0.5, 0.5)
+	cam.environment = env
+	var sun := DirectionalLight3D.new()
+	root.add_child(sun)
+	sun.look_at_from_position(Vector3.ZERO, Vector3(-0.4, -1.0, -0.6), Vector3.UP)
+	_rim = MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = RIM_R - 0.012
+	tm.outer_radius = RIM_R + 0.012
+	tm.rings = 48
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.15, 0.15, 0.18)
+	tm.material = m
+	_rim.mesh = tm
+	root.add_child(_rim)
+	# Znacznik "12:00" na wieńcu (czerwony) - widać obrót.
+	var mk := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.02, 0.03, 0.03)
+	var mm := StandardMaterial3D.new()
+	mm.albedo_color = Color(0.9, 0.1, 0.1)
+	bm.material = mm
+	mk.mesh = bm
+	mk.position = Vector3(0.0, 0.0, -RIM_R)
+	_rim.add_child(mk)

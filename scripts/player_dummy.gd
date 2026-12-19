@@ -14,8 +14,48 @@ extends Node3D
 const SCENE := "res://models/dummy/player_dummy.glb"
 ## Oczy względem bioder (jak StuntCar.DUMMY_EYE, w układzie auta, przód -Z).
 const EYE := Vector3(0.0, 0.77, 0.04)
-## Nadgarstek za środkiem dłoni kontrolera (+Z kontrolera = do nadgarstka).
-const WRIST_BACK := 0.07
+## Siatki dummy_hand_L/R.obj (tools/prepare_dummy_hands.py) NIE są w osiach
+## kontrolera: eksport OBJ z Blendera drugi raz zamienił osie (x, y, z) ->
+## (x, z, -y), więc w pliku palce wiszą w -Y, wnętrze dłoni (i czubek
+## kciuka) jest w -Z, nadgarstek w +Y, strona kciuka w +X (prawa) / -X
+## (lewa). Objaw bez obrotu: dłonie "chwytają kierownicę od spodu"
+## (użytkownik 2026-12-01). Obrót do aim pose kontrolera trzymanego na
+## wieńcu: kłykcie do przodu (-Z), kciuk do góry (+Y), wnętrze dłoni do
+## środka koła (prawa -X, lewa +X), nadgarstek do kierowcy (+Z).
+## Przechył dłoni wokół osi przedramienia (Z kontrolera): 0 = wnętrze dłoni
+## dokładnie do środka koła (przekrój siatki: płaszczyzna dłoni jest
+## pionowa, zrzuty hands_shot "studio_*"), dodatni = wnętrze obraca się
+## w dół (obie ręce lustrzanie). Do ewentualnej korekty po ocenie w goglach.
+const HAND_ROLL_DEG := 0.0
+## Przesunięcie siatki w osiach kontrolera (prawa; lewa lustrzanie w X):
+## środek "haka" dłoni (wnętrze dłoni ~3 cm na zewnątrz, palce zgięte ~90°
+## ~3 cm przed nim - przekrój siatki) w zerze kontrolera, czyli wieniec
+## w dłoni, gdy kontroler jest na wieńcu. Bez tego wieniec szedł przez
+## grzbiet dłoni, a palce sterczały do środka koła. Do oceny w goglach -
+## aim pose Questa ma zero z przodu kontrolera, prawdziwa pięść jest
+## trochę dalej z tyłu i niżej.
+const HAND_OFFSET := Vector3(0.032, 0.0, 0.032)
+## Nadgarstek w siatce (osie pliku OBJ): góra siatki dłoni. Po ponownym
+## eksporcie (tools/prepare_dummy_hands.py) zmienia się razem z obrotem.
+const MESH_WRIST := Vector3(0.0, 0.045, 0.0)
+
+
+## Transform siatki dłoni pod kontrolerem; side "L" albo "R". Jedna funkcja
+## dla gry (xr_main._attach_dummy_hands), nadgarstka IK i zrzutów.
+static func dummy_hand_transform(side: String) -> Transform3D:
+	var r := side == "R"
+	var b := Basis(Vector3(0, 1, 0), Vector3(0, 0, 1), Vector3(1, 0, 0)) if r \
+			else Basis(Vector3(0, -1, 0), Vector3(0, 0, 1), Vector3(-1, 0, 0))
+	var roll := deg_to_rad(HAND_ROLL_DEG) * (1.0 if r else -1.0)
+	var off := HAND_OFFSET if r else Vector3(-HAND_OFFSET.x, HAND_OFFSET.y, HAND_OFFSET.z)
+	return Transform3D(Basis(Vector3(0, 0, 1), roll) * b, off)
+
+
+## Nadgarstek dłoni w układzie kontrolera (cel IK ramienia).
+static func wrist_local(side: String) -> Vector3:
+	return dummy_hand_transform(side) * MESH_WRIST
+
+
 ## Ramię dłuższe, gdy kontroler jest dalej, niż sięga (użytkownik
 ## 2026-11-13: "dłonie odrywają się od rąk" - dłoń jedzie z kontrolerem,
 ## a bark manekina siedzi przy fotelu, nie przy prawdziwym barku gracza).
@@ -31,6 +71,8 @@ var _upper: Array[int] = []           # upper_arm.L, upper_arm.R
 var _hand: Array[int] = []            # hand.L, hand.R
 var _replay := false                  # dłonie tułowia widoczne (powtórka)
 var _arm_len: Array[float] = []       # bark - nadgarstek przy wyproście [m]
+## wrist_local("L"/"R") policzone raz - stałe, a update() idzie co klatkę.
+var _wrist: Array[Vector3] = [wrist_local("L"), wrist_local("R")]
 var _thigh_r := -1
 var _foot_r := -1
 var _thigh_rest: Quaternion
@@ -171,8 +213,8 @@ func update(throttle: float, brake: float, delta: float, clutch := 0.0) -> void:
 		var cxf := c.global_transform
 		if replay_hands.size() == 2 and car:
 			cxf = car.global_transform * replay_hands[k]
-		# Cel IK: nadgarstek za środkiem dłoni kontrolera.
-		var wrist := cxf * Vector3(0.0, 0.0, WRIST_BACK)
+		# Cel IK: nadgarstek siatki dłoni kontrolera (za kłykciami, od kierowcy).
+		var wrist := cxf * _wrist[k]
 		_targets[k].global_position = wrist
 		# Za daleko - ramię wydłużone wzdłuż kości (Y), łańcuch wtedy prosty.
 		var ua := _upper[k]

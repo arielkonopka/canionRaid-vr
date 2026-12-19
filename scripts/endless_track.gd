@@ -323,6 +323,21 @@ func lateral_offset(world_pos: Vector3) -> Dictionary:
 	return lo
 
 
+## Kawałki autostrady z barierą pasa rozdziału w [d0, d1]: lista
+## [kawałek, a, b] - część zakresu w danym kawałku (WrongSide).
+func median_parts(d0: float, d1: float) -> Array:
+	var out := []
+	for c in _chunks:
+		if not c.highway:
+			continue
+		var r := c.dist_range()
+		var a := maxf(d0, r.x)
+		var b := minf(d1, r.y)
+		if b > a:
+			out.append([c, a, b])
+	return out
+
+
 ## Czy na dystansie `dist` jest odcinek autostrady (w wczytanych kawałkach).
 func is_highway_at(dist: float) -> bool:
 	var c := _chunk_for(dist)
