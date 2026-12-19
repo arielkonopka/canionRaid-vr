@@ -639,9 +639,7 @@ func _physics_process(delta: float) -> void:
 	if _player_dummy:
 		_player_dummy.update(car.throttle, car.brake, delta, car.clutch_pedal())
 	_watch_incident(delta)
-	car_wind(car, _last_safe_dist, _wind_right)
-	if not car.wind_zone.is_empty():
-		track.windsocks_step(_last_safe_dist, race_time)
+	_player_wind(delta)
 	update_race(delta)
 	_record_replay()
 	_knock_cones()
@@ -666,13 +664,36 @@ func _physics_process(delta: float) -> void:
 ## strona drogi). Strefę szuka co WIND_REFRESH m (traps() alokuje), krok to
 ## sam rachunek. Auta na szynie / kinematyczne są zamrożone - bez siły.
 const WIND_REFRESH := 100.0
+## Gracz: dystans i oś drogi z _watch_track (co 0,2 s) posuwane co krok
+## prędkością wzdłuż drogi (bez tego wiatr spóźniał się do ~5 m).
+var _wind_d := 0.0
 var _wind_right := Vector3.RIGHT
+var _wind_fwd := Vector3.FORWARD
+
+
+func _player_wind(delta: float) -> void:
+	if not _endless or track.traps == null:
+		return
+	_wind_d += car.linear_velocity.dot(_wind_fwd) * delta
+	var z: Dictionary = car.wind_zone
+	if not z.is_empty() and _wind_d > float(z["d"]) - 10.0 and _wind_d < float(z["end"]) + 10.0:
+		# Oś drogi w strefie co krok (bsearch po próbkach, bez alokacji).
+		var b: Basis = track.transform_at_distance(_wind_d).basis
+		_wind_right = b.x
+		_wind_fwd = -b.z
+	car_wind(car, _wind_d, _wind_right)
+	if not car.wind_zone.is_empty():
+		track.windsocks_step(_wind_d, race_time)
 
 
 func car_wind(c: StuntCar, d: float, right: Vector3) -> void:
 	if not _endless or track.traps == null:
 		return
-	if absf(d - c.wind_zone_d) > WIND_REFRESH:
+	# Szukanie strefy co WIND_REFRESH m i raz po wyjeździe z trzymanej
+	# (następna może zaczynać się tuż za nią).
+	var z: Dictionary = c.wind_zone
+	if absf(d - c.wind_zone_d) > WIND_REFRESH \
+			or (not z.is_empty() and d >= float(z["end"]) and c.wind_zone_d < float(z["end"])):
 		c.wind_zone_d = d
 		c.wind_zone = track.traps.gust_zone(d)
 	if c.wind_zone.is_empty():
@@ -2600,7 +2621,11 @@ func _watch_track(delta: float) -> void:
 	if info.is_empty() or not info.has("sample"):
 		return
 	var s: Dictionary = info["sample"]
-	_wind_right = s["right"]
+	# Jak _last_safe_dist: bez skoku wstecz nad wcześniejszym kawałkiem.
+	if not (_endless and float(s["dist"]) < _last_safe_dist - 300.0):
+		_wind_d = float(s["dist"])
+		_wind_right = s["right"]
+		_wind_fwd = s["fwd"]
 	current_limit = s.get("limit", 100.0)
 	_lateral = info.get("offset", 0.0)
 	_rain_target = float(s.get("rain", 0))

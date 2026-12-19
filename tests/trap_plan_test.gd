@@ -116,6 +116,19 @@ func _invariants(tp: TrapPlan, d1: float, label: String) -> void:
 				if absf(tp.gust((float(tr["d"]) + float(tr["end"])) * 0.5, float(i) * 0.37)) > float(tr["gust"]) + 0.001:
 					_fail("%s: poryw ponad limit %s" % [label, tr])
 					break
+			# gust_zone: strefa z d, inaczej najbliższa przed, inaczej za.
+			var a := float(tr["d"])
+			var e := float(tr["end"])
+			for q in [[a + 1.0, 0], [a - 1.0, -1], [e + 1.0, 1]]:
+				var dq := float(q[0])
+				var z := tp.gust_zone(dq)
+				var ok := not z.is_empty() and (int(z["k"]) == k or (dq >= float(z["d"]) and dq < float(z["end"])))
+				if q[1] == 1 and not z.is_empty() and dq < float(z["d"]):
+					ok = float(z["d"]) - dq <= TrapPlan.GUST_REACH
+				if q[1] == 0:
+					ok = not z.is_empty() and int(z["k"]) == k
+				if not ok:
+					_fail("%s: gust_zone(%.0f) = %s, pułapka %s" % [label, dq, z, tr])
 		# Drabina: poziom 3 - znak późno (SIGN_AT_3 = true, decyzja użytkownika
 		# 2026-11-17: "zawsze znak, najwyżej późno") albo bez znaku (false).
 		if int(tr["level"]) == 3 and t != 14:

@@ -101,6 +101,21 @@ var calm_n := 0
 var calm_bad := 0
 var sock_n := 0
 var sock_ok := 0
+# wiatr: para swobodnych przejazdów z wiatrem i bez (_free_step).
+const FREE_T := 3.0
+const PRE_N := 30
+var free_kind := ""
+var free_t := 0.0
+var free_s := Transform3D()
+var free_ch: Node3D
+var free_sv := Vector3.ZERO
+var free_r0 := Vector3.ZERO
+var free_off0 := 0.0
+var free_g := 0.0
+var free_f := 0.0
+var free_side := 0.0
+var free_gap := 0
+var drift := {}                        # rodzaj -> [w prawo od kursu [m], poryw [m/s], siła [N], w prawo od osi drogi [m]]
 
 
 func _initialize() -> void:
@@ -165,17 +180,23 @@ func _physics_process(_delta: float) -> bool:
 	var off: float = (main.car.global_position - cxf.origin).dot(cxf.basis.x) - lane_x
 	var in_wind := kind == "wiatr" and p > d0 - 300.0 and p < d1 + 100.0
 	if in_wind:
-		_wind_probe(p, d0, d1)
+		# Sondy tylko przy przypiętym aucie (nie w swobodnej jeździe ani
+		# chwilę po niej - strefa wiatru wraca krok później).
+		if free_kind == "" and free_gap < 25:
+			_wind_probe(p, d0, d1)
 		# Z ograniczeniem estakady; bez poprawki toru w poprzek (dryf
 		# z jednego kroku to setne części mm), żeby opony nie maskowały wiatru.
 		v = float(main.track.sample_at(p).get("limit", 72.0)) / 3.6
 		off = 0.0
-	main.car.global_basis = cxf.basis
-	main.car.linear_velocity = -cxf.basis.z * v - cxf.basis.x * off * 2.0 + cxf.basis.y * minf(main.car.linear_velocity.dot(cxf.basis.y), 0.0)
-	if in_wind:
-		v_set = main.car.linear_velocity
-		right_set = cxf.basis.x
-	main.car.angular_velocity = Vector3.ZERO
+	if in_wind and _free_step(p, d0, d1):
+		right_set = Vector3.ZERO
+	else:
+		main.car.global_basis = cxf.basis
+		main.car.linear_velocity = -cxf.basis.z * v - cxf.basis.x * off * 2.0 + cxf.basis.y * minf(main.car.linear_velocity.dot(cxf.basis.y), 0.0)
+		if in_wind:
+			v_set = main.car.linear_velocity
+			right_set = cxf.basis.x
+		main.car.angular_velocity = Vector3.ZERO
 	for b in main._bots:
 		main.car.add_collision_exception_with(b)
 	if p > d0 - 1600.0 and p < d1 + 100.0:
@@ -534,6 +555,85 @@ func _wind_probe(p: float, d0: float, d1: float) -> void:
 					sock_ok += 1
 
 
+## Wiatr: swobodna jazda (true - test sam ustawia auto w tym kroku). Para
+## przejazdów FREE_T s z tego samego stanu S (położenie względem toru,
+## prędkość): z wiatrem (start, gdy poryw na całe okno jest silny), potem
+## powrót do S i to samo bez wiatru (test co krok czyści strefę auta -
+## car_wind daje wtedy 0). Różnica znoszenia to sam wiatr, nie łuk czy
+## przechyłka estakady. Przed każdym przejazdem PRE_N kroków przypięcia w S
+## (koła i zawieszenie jak przy jeździe). Kierowca trzyma prędkość i kierunek
+## drogi, bez poprawki położenia w poprzek. Znoszenie: przesunięcie w bok
+## względem własnego kursu (całka prędkości w osi x auta) - to robi sama
+## siła boczna; względem osi drogi tylko do wydruku (auto ze środkiem naporu
+## za środkiem masy obraca nos pod wiatr i kierowca P to nadrabia z opóźnieniem).
+## Auto liczy krok przed xr_main
+## (priorytet), więc gaz z testu nie jest nadpisywany wejściem z klawiatury.
+func _free_step(p: float, d0: float, d1: float) -> bool:
+	var c: StuntCar = main.car
+	var lo: Dictionary = main.track.lateral_offset(c.global_position)
+	if not lo.has("sample"):
+		return false
+	if free_kind == "":
+		free_gap -= 1
+		if drift.has("calm") or not drift.has("wind") and not (p > d0 + 120.0 and p < d1 - 300.0 and _gust_window(p) > 0.7 * float(tr["gust"])):
+			return false
+		if not drift.has("wind"):
+			# Względem kawałka toru: kawałki przesuwa WorldOrigin, korzeń trasy stoi.
+			free_ch = main.track._chunk_for(p)
+			free_s = free_ch.global_transform.affine_inverse() * c.global_transform
+			free_sv = c.linear_velocity
+		free_kind = "calm" if drift.has("wind") else "wind"
+		free_t = -float(PRE_N) / float(Engine.physics_ticks_per_second)
+		free_r0 = (c.global_basis.x * Vector3(1, 0, 1)).normalized()
+		free_g = 0.0
+		free_f = 0.0
+		free_side = 0.0
+		main.process_physics_priority = 1
+	var dt := 1.0 / float(Engine.physics_ticks_per_second)
+	free_t += dt
+	if free_kind == "calm":
+		c.wind_zone = {}
+		c.wind_zone_d = main._wind_d
+	if free_t <= 0.0:
+		var xf: Transform3D = free_ch.global_transform * free_s
+		PhysicsServer3D.body_set_state(c.get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, xf)
+		c.global_transform = xf
+		c._iv_valid = false                # skok to nie uderzenie (jak StuntCar.place)
+		c.linear_velocity = free_sv
+		c.angular_velocity = Vector3.ZERO
+		free_off0 = float(lo["offset"])
+	else:
+		free_g += float(main.track.traps.gust(float(lo["sample"]["dist"]), main.race_time)) * dt
+		free_f += c.wind_force.dot(free_r0) * dt
+		free_side += c.linear_velocity.dot(c.global_basis.x) * dt
+	if free_t >= FREE_T:
+		drift[free_kind] = [free_side, free_g / free_t, free_f / free_t, float(lo["offset"]) - free_off0]
+		if free_kind == "calm":
+			c.wind_zone_d = -INF
+		free_kind = ""
+		free_gap = 30
+		main.process_physics_priority = 0
+		return false
+	var sp := c.linear_velocity.length()
+	c.throttle = 1.0 if sp < free_sv.length() - 0.2 else 0.0
+	c.brake = clampf((sp - free_sv.length() - 0.5) * 0.3, 0.0, 1.0)
+	var tf: Vector3 = main.track.global_basis * (lo["sample"]["fwd"] as Vector3)
+	c.steer = clampf(-(-c.global_basis.z).signed_angle_to(tf, c.global_basis.y) * 2.5, -1.0, 1.0)
+	c.handbrake = 0.0
+	return true
+
+
+## Średni |poryw| w oknie jazdy swobodnej (po przypięciu), przy stałej prędkości.
+func _gust_window(p: float) -> float:
+	var v: float = main.car.linear_velocity.length()
+	var t0: float = main.race_time + float(PRE_N) / float(Engine.physics_ticks_per_second)
+	var sum := 0.0
+	for i in 20:
+		var tau := FREE_T * (float(i) + 0.5) / 20.0
+		sum += absf(float(main.track.traps.gust(p + v * tau, t0 + tau)))
+	return sum / 20.0
+
+
 ## Znaki w kawałkach wokół pułapki (RoadSign_*, U3).
 func _scan_items(d0: float) -> void:
 	for dd in [d0 - 600.0, d0 - 400.0, d0 - 150.0, d0, d0 + 200.0]:
@@ -665,5 +765,12 @@ func _end() -> bool:
 			_check(gust_err < 1.5, "wiatr auta = TrapPlan.gust (odchyłka %.2f m/s)" % gust_err)
 			_check(calm_n > 100 and calm_bad == 0, "bez wiatru poza strefą (%d z %d)" % [calm_bad, calm_n])
 			_check(sock_n > 0 and sock_ok == sock_n, "rękawy wychylone z wiatrem (%d z %d)" % [sock_ok, sock_n])
+			var dc: Array = drift.get("calm", [NAN, 0.0, 0.0, NAN])
+			var dw: Array = drift.get("wind", [NAN, 0.0, 0.0, NAN])
+			print("  wiatr: swobodnie %.0f s, poryw %.1f m/s, siła %.0f N - w prawo od kursu z wiatrem %.3f m, bez %.3f m; od osi drogi %.3f / %.3f m" % [
+					FREE_T, dw[1], dw[2], dw[0], dc[0], dw[3], dc[3]])
+			_check(drift.has("calm") and drift.has("wind") and absf(float(dw[1])) > 1.0
+					and (float(dw[0]) - float(dc[0])) * signf(float(dw[1])) > 0.05,
+					"swobodne auto znosi w stronę porywu (o ponad 5 cm wobec jazdy bez wiatru)")
 	print("trap_drive_test: ", "OK (0 błędów)" if fails == 0 else "BŁĄD (%d błędów)" % fails)
 	return true

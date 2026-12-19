@@ -338,15 +338,21 @@ static func gust_in(tr: Dictionary, d: float, t: float) -> float:
 	return side * float(tr["gust"]) * maxf(s, 0.0) * edge
 
 
-## Pułapka 11, w której strefie (z zapasem GUST_REACH przed i za) leży d,
-## albo {} - auto trzyma ją i liczy gust_in co krok.
+## Pułapka 11 do trzymania przez auto (liczy gust_in co krok): ta, w której
+## strefie leży d, inaczej najbliższa przed d (do GUST_REACH), inaczej
+## najbliższa za d (do GUST_REACH), albo {}.
 func gust_zone(d: float) -> Dictionary:
-	var near := {}
+	var ahead := {}
+	var behind := {}
 	for tr in traps(d, d + 0.001):
 		if int(tr["trap"]) != 11:
 			continue
-		if d >= float(tr["d"]) and d < float(tr["end"]):
+		var a := float(tr["d"])
+		var e := float(tr["end"])
+		if d >= a and d < e:
 			return tr
-		if d >= float(tr["d"]) - GUST_REACH and d < float(tr["end"]) + GUST_REACH:
-			near = tr
-	return near
+		if d < a and a - d <= GUST_REACH and (ahead.is_empty() or a < float(ahead["d"])):
+			ahead = tr
+		elif d >= e and d - e < GUST_REACH and (behind.is_empty() or e > float(behind["end"])):
+			behind = tr
+	return ahead if not ahead.is_empty() else behind
