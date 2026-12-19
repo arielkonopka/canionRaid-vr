@@ -2755,7 +2755,9 @@ func _grass_material() -> Material:
 var _cones: MultiMeshInstance3D
 var _cone_bands: MultiMeshInstance3D
 var _posts_mm: MultiMeshInstance3D
-## Elementy do przewracania: [d, x, multimesh, indeks, przewrócony]
+## Elementy do przewracania: [d, x, rodzaj, indeks, przewrócony, pozycja
+## w układzie toru] (pozycja dla dźwięku - w headless MultiMesh nie zwraca
+## transformacji instancji).
 var _knock: Array = []
 
 
@@ -2792,10 +2794,10 @@ func _build_section_items() -> void:
 		var up_xf := Transform3D(Basis.looking_at(fwd_h, Vector3.UP), p)
 		match kind:
 			"cone":
-				_knock.append([d, x, "cone", cones.size(), false])
+				_knock.append([d, x, "cone", cones.size(), false, p])
 				cones.append(_item_xf("cone", up_xf))
 			"post":
-				_knock.append([d, x, "post", posts.size(), false])
+				_knock.append([d, x, "post", posts.size(), false, p])
 				posts.append(_item_xf("post", up_xf))
 			"arrow_board":
 				_arrow_board(up_xf, x)
@@ -3094,14 +3096,16 @@ func _closed_barrier(xf: Transform3D) -> void:
 
 
 ## Przejechanie pachołków / słupków: auto w d, w poprzek x (od osi naszej
-## jezdni), pół szerokości half_w, długość ~4,5 m. Zwraca ile przewrócono.
-func knock_items(d: float, x: float, half_w: float, speed: float, side: float) -> int:
+## jezdni), pół szerokości half_w, długość ~4,5 m. Zwraca ile przewrócono;
+## do out dopisuje {"kind", "pos" (globalna), "key"} każdego (dźwięk, ConeAudio).
+func knock_items(d: float, x: float, half_w: float, speed: float, side: float, out: Array = []) -> int:
 	var n := 0
 	for it in _knock:
 		if it[4] or absf(float(it[0]) - d) > 2.4 or absf(float(it[1]) - x) > half_w + 0.15:
 			continue
 		it[4] = true
 		n += 1
+		out.append({"kind": it[2], "pos": global_transform * ((it[5] as Vector3) + Vector3(0, 0.3, 0)), "key": knock_key(it)})
 		var mi: MultiMeshInstance3D = _cones if it[2] == "cone" else _posts_mm
 		var idx: int = it[3]
 		var from: Transform3D = mi.multimesh.get_instance_transform(idx)
@@ -3120,6 +3124,12 @@ func knock_items(d: float, x: float, half_w: float, speed: float, side: float) -
 			if bands and is_instance_valid(bands):
 				bands.multimesh.set_instance_transform(idx, xf), 0.0, 1.0, 0.6)
 	return n
+
+
+## Klucz pachołka (ten sam na każdym kawałku i po przebudowie): wariant
+## dźwięku i test "dokładnie raz".
+static func knock_key(it: Array) -> String:
+	return "%s@%.1f/%.2f" % [it[2], float(it[0]), float(it[1])]
 
 
 # --------------------------------------------------------------------------

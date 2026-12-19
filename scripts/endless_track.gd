@@ -256,10 +256,10 @@ func windsocks_step(d: float, t: float) -> void:
 
 
 ## Przejechanie pachołków / słupków przekroju (StuntTrack.knock_items).
-func knock_items(d: float, x: float, half_w: float, speed: float, side: float) -> int:
+func knock_items(d: float, x: float, half_w: float, speed: float, side: float, out: Array = []) -> int:
 	if _chunks.is_empty():
 		return 0
-	return _chunk_for(d).knock_items(d, x, half_w, speed, side)
+	return _chunk_for(d).knock_items(d, x, half_w, speed, side, out)
 
 
 ## Numer sekcji (od 1) na dystansie `dist`.

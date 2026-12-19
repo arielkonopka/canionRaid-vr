@@ -156,6 +156,7 @@ do_test() {
 	run_test dummy_arm_test ""          "dummy_arm_test"
 	run_test wheel_hands_test ""        "wheel_hands_test|30 m/s - ramię"
 	run_test air_reverse_test ""        "air_reverse_test"
+	run_test cone_audio_test ""         "cone_audio_test|przewrócone|BŁĄD"
 	run_test segment_code_test "777"     "SEGMENT_CODE|BŁĄD"
 	run_test section_plan_test "777"     "SECTION_PLAN|BŁĄD"
 	run_test structure_plan_test "777"   "STRUCTURE_PLAN|BŁĄD"

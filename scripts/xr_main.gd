@@ -1127,6 +1127,8 @@ func _check_origin_shift() -> void:
 	_rec.shift(s)
 	if _traffic_audio:
 		_traffic_audio.shift(s)
+	if cone_audio:
+		cone_audio.shift(s)
 	if _rain:
 		_rain.restart()
 	print("ŚWIAT: przesunięty o %s (razem %d, offset %.0f, %.0f m)" % [str(s), _origin.shifts, _origin.offset_x, _origin.offset_z])
@@ -1684,11 +1686,20 @@ func _update_segments(delta: float) -> void:
 
 
 ## Przejechanie pachołków i słupków przekroju (etap 2): tylko w strefie,
-## auto gracza (boty omijają je pasami). Stuknięcie w głośniku auta.
+## auto gracza (boty omijają je pasami). Stuknięcie w głośniku auta
+## i dźwięk uderzenia w miejscu pachołka (ConeAudio, też od botów).
 var cones_hit := 0
 var x_cones_hit := 0                  # pachołki przewrócone przez ekstremistę (test)
+var cone_audio: ConeAudio
+var _knock_out: Array = []
 func _knock_cones() -> void:
-	if not (_endless and track.autostrada and track.sections) or race_state != Race.RACING:
+	if not (_endless and track.autostrada and track.sections):
+		return
+	if cone_audio == null:
+		# Próbki wypalane przy pierwszym kroku trasy, nie przy pierwszym uderzeniu.
+		cone_audio = ConeAudio.new()
+		add_child(cone_audio)
+	if race_state != Race.RACING:
 		return
 	var d := _last_safe_dist
 	# Gracz tylko w strefie (transform_at_distance + knock_items co krok).
@@ -1696,9 +1707,11 @@ func _knock_cones() -> void:
 		var xf: Transform3D = track.transform_at_distance(d)
 		var x := (car.global_position - xf.origin).dot(xf.basis.x)
 		var side := signf(car.linear_velocity.dot(xf.basis.x))
-		var n: int = track.knock_items(d, x, 0.95, absf(car.speed), side)
+		_knock_out.clear()
+		var n: int = track.knock_items(d, x, 0.95, absf(car.speed), side, _knock_out)
 		if n > 0:
 			cones_hit += n
+			cone_audio.play_hits(_knock_out, absf(car.speed))
 			if car.get_node_or_null("Audio"):
 				car.get_node("Audio").thud(0.15)
 	# Ekstremista i boty w szale jadą po swojemu, także zamkniętym pasem
@@ -1711,7 +1724,10 @@ func _knock_cones() -> void:
 		if track.sections.zone_at(bd.dist).is_empty():
 			continue
 		var bxf: Transform3D = track.transform_at_distance(bd.dist)
-		var nk: int = track.knock_items(bd.dist, (b.global_position - bxf.origin).dot(bxf.basis.x), 0.95, absf(b.speed), 0.0)
+		_knock_out.clear()
+		var nk: int = track.knock_items(bd.dist, (b.global_position - bxf.origin).dot(bxf.basis.x), 0.95, absf(b.speed), 0.0, _knock_out)
+		if nk > 0:
+			cone_audio.play_hits(_knock_out, absf(b.speed))
 		if bd.persona == "extremist":
 			x_cones_hit += nk
 
