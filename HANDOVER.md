@@ -2890,6 +2890,14 @@ testu znoszenia mały (8,1 cm przy progu 5 cm); bot - `head_err`
 w `bot_driver.gd` liczony 3D `signed_angle_to` (krzywizna już w
 poziomie); nieaktualny komentarz "liniowa na skosach" w
 `highway_generator.gd` (most: smoothstep).
+**Zgłoszenie z gogli 2026-12-19 (w toku)**: przy kierownicy w powietrzu
+"dłonie nigdy nie łapią kierownicy" (sterowanie działa przyzwoicie)
+i "ręce się gubią, czasem łączą się z dłońmi, czasem zupełnie znikają".
+Przyczyna 1: AirWheel czyta tylko kąt między rękami, dłonie są na
+kontrolerach, a wieniec stoi w aucie - zrzuty PC kładły kontroler
+dokładnie na wieńcu, więc tego nie pokazały. Naprawa: przy gripie dłoń
+rysowana na wieńcu pod kątem ręki gracza, IK do niej. Przyczyna 2
+(podejrzenie): cull skinned mesh manekina po AABB pozy spoczynkowej.
 **Do oceny w goglach (zlecenia 2026-12-19)**: chwyt dłoni (kciuki
 u góry, palce z przodu wieńca; przesunięcie `HAND_OFFSET`, przechył
 `HAND_ROLL_DEG`), wsteczny drążkiem przy kierownicy w powietrzu, zła
