@@ -14,6 +14,12 @@ extends Node3D
 ##   prawy grip      - wsteczny, trzymany (grip ręki z gazem; wchodzi
 ##                     dopiero po zatrzymaniu auta - ochrona skrzyni)
 ##   (strony gazu/hamulca i drążka kierownicy - menu Sterowanie)
+##   drugi drążek ↕  - bieg w górę / w dół
+## Gogle - kierownica w powietrzu (gripy trzymają wieniec):
+##   prawy drążek ↕  - biegi; w automacie wybierak jazda/wsteczny:
+##                     w dół na postoju (< 2 m/s) = wsteczny, w górę = jazda
+##                     (R wchodzi po zatrzymaniu auta, do tego czasu miga)
+##   lewy drążek w dół - hamulec ręczny
 ##   A / X           - bieg w górę / w dół (skrzynia manualna)
 ##   B               - postaw auto z powrotem na torze
 ##   Y krótko        - kontrola trakcji (TCS/ASR) wł./wył.
@@ -178,6 +184,18 @@ var _fallen_time: float = 0.0
 ## Y w goglach: krótko = TCS, przytrzymany = centrowanie widoku.
 const RECENTER_HOLD := 0.8
 var _shift_ready := true      # drążek biegów wrócił do środka
+## Kierownica w powietrzu + automat: żądanie wstecznego z prawego drążka
+## (zatrzask; inbox 2026-11-30-wsteczny-powietrzna-kierownica). Idzie do
+## car.reverse_request jak grip w trybie drążkowym - skrzynia wrzuca R
+## dopiero po zatrzymaniu, a na R gaz jest gazem.
+var _air_reverse := false
+## Drążek w dół ustawia wsteczny tylko poniżej tej prędkości do przodu
+## [m/s]; szybciej to zwykła redukcja.
+const AIR_REVERSE_MAX_SPEED := 2.0
+## Zatrzask, który czeka na zatrzymanie, gaśnie, gdy auto mimo to jedzie
+## do przodu szybciej niż to [m/s] - gracz zrezygnował, a R nie może
+## wskoczyć przy następnym postoju bez jego wiedzy.
+const AIR_REVERSE_CANCEL_SPEED := 4.0
 var _y_held := -1.0          # czas trzymania Y, -1 = nie wciśnięty
 
 
@@ -541,6 +559,64 @@ func _air_wheel_steer(gs: Node) -> float:
 	return s
 
 
+## Drążek biegów: jedno wychylenie = jeden bieg, kolejny dopiero po
+## powrocie drążka do środka. Kierownica w powietrzu + automat: drążek jest
+## wybierakiem jazda/wsteczny (inbox 2026-11-30): w dół przy prędkości do
+## przodu < AIR_REVERSE_MAX_SPEED ustawia zatrzask wstecznego, w górę go
+## kasuje; w ruchu do przodu działa jak zwykle (redukcja/bieg wyżej).
+## Dawniej wsteczny w tym trybie szedł z hamulca na postoju, a gaz na R
+## po 0,15 s wracał na 1 (reguła klawiatury) - nie dało się cofnąć.
+func _gear_stick(sy: float, air: bool) -> void:
+	if absf(sy) < 0.3:
+		_shift_ready = true
+		return
+	if not _shift_ready or absf(sy) <= 0.75 or _mode != Mode.DRIVE \
+			or race_state == Race.WORKSHOP:
+		return
+	_shift_ready = false
+	var selector := air and car.automatic
+	if sy > 0.0:
+		if selector and _air_reverse:
+			_set_air_reverse(false)
+		elif selector and car.gear < 0:
+			pass        # R już skasowany - 1 wejdzie po zatrzymaniu
+		else:
+			car.shift_up()
+	elif selector:
+		if _air_reverse:
+			pass
+		elif car.gear < 0 or car.speed < AIR_REVERSE_MAX_SPEED:
+			_set_air_reverse(true)
+		else:
+			car.shift_down()
+	else:
+		car.shift_down()
+
+
+func _set_air_reverse(on: bool) -> void:
+	_air_reverse = on
+	# Potwierdzenie w ręce z drążkiem (prawej): krótki impuls, siła
+	# z ustawienia Wibracje (Wył. = bez impulsu).
+	var st: float = float(_gs.vibration) if _gs else 0.5
+	if _xr_ready and st > 0.0:
+		right_hand.trigger_haptic_pulse("haptic", 0.0, 0.3 + 0.4 * st, 0.08 if on else 0.05, 0.0)
+
+
+## Kierownica w powietrzu: wsteczny z zatrzasku w automacie (ścieżka
+## dedicated_reverse - gaz na R jest gazem, R tylko po zatrzymaniu).
+## Manual: bez zmian - drążek wrzuca R jak każdy bieg (dedicated_reverse
+## w manualu wracałby z R na 1 na postoju).
+func _air_reverse_input(air: bool) -> void:
+	var selector := air and car.automatic
+	if not selector:
+		_air_reverse = false
+	elif _air_reverse and car.gear >= 0 and not car.is_shifting() \
+			and car.speed > AIR_REVERSE_CANCEL_SPEED:
+		_air_reverse = false
+	car.dedicated_reverse = selector
+	car.reverse_request = selector and _air_reverse
+
+
 func _read_drive_input() -> void:
 	var thr := 0.0
 	var brk := 0.0
@@ -561,27 +637,17 @@ func _read_drive_input() -> void:
 		else:
 			steer_in = _stick_curve(steer_c.get_vector2("primary").x)
 			car.steering_wheel_deg = NAN
-		# Drugi drążek: biegi (w górę = wyżej). Jedno wychylenie = jeden bieg,
-		# kolejny dopiero po powrocie drążka do środka. Kierownica w powietrzu:
+		# Drugi drążek: biegi (w górę = wyżej). Kierownica w powietrzu:
 		# biegi prawym drążkiem.
 		var shift_c := right_hand if (air or steer_c == left_hand) else left_hand
-		var sy: float = shift_c.get_vector2("primary").y
-		if absf(sy) < 0.3:
-			_shift_ready = true
-		elif _shift_ready and absf(sy) > 0.75 and _mode == Mode.DRIVE \
-				and race_state != Race.WORKSHOP:
-			_shift_ready = false
-			if sy > 0.0:
-				car.shift_up()
-			else:
-				car.shift_down()
+		_gear_stick(shift_c.get_vector2("primary").y, air)
 		if air:
 			# Gripy trzymają kierownicę: ręczny - lewy drążek w dół, wsteczny -
-			# hamulec na postoju (automat), jak bez gogli.
+			# prawy drążek (automat: zatrzask _air_reverse, manual: R jak bieg).
 			hb = clampf(-left_hand.get_vector2("primary").y * 1.25 - 0.25, 0.0, 1.0)
-			car.dedicated_reverse = false
-			car.reverse_request = false
+			_air_reverse_input(true)
 		else:
+			_air_reverse = false
 			# Ręczny: grip ręki z hamulcem. Wsteczny: grip ręki z gazem
 			# (wchodzi dopiero po zatrzymaniu auta - pilnuje tego skrzynia).
 			hb = brake_c.get_float("grip")
@@ -2745,6 +2811,7 @@ func _watch_track(delta: float) -> void:
 var _auto_rights: Array[float] = []
 func _use_crane(automatic := false) -> void:
 	_rec.reset()                      # przeniesienie auta - nie do powtórki
+	_air_reverse = false
 	if _endless and race_state == Race.RACING:
 		# Trasa bez końca: bez dźwigu. Auto na kołach, ale utknięte - stawiamy
 		# na koła w miejscu. Auto na dachu - to utrata życia (wybuch), żadnego
@@ -3377,6 +3444,7 @@ func _restart_section() -> void:
 	var cp: float = track.checkpoint_before(_last_safe_dist)
 	var d := maxf(cp + 25.0, start_distance)
 	_last_safe_dist = d
+	_air_reverse = false
 	car.place(_safe_pose(d))
 	_fallen_time = 0.0
 	for b in _bots:
@@ -3428,6 +3496,7 @@ func _respawn() -> void:
 		_last_safe_dist = d
 		track.update_progress(d)
 	_air.reset()
+	_air_reverse = false
 	car.place(xf)
 	_fallen_time = 0.0
 	if _mode == Mode.DRIVE and not _xr_ready:

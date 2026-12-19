@@ -322,6 +322,11 @@ func _hint_for(e: Dictionary) -> String:
 				"transmission":
 					if GameSettings.engine_type == "electric":
 						h = "Elektryk ma jeden bieg - wybór skrzyni nie ma znaczenia."
+					elif _xr and GameSettings.transmission == "auto" \
+							and GameSettings.steer_stick == "wheel":
+						# Kierownica w powietrzu: gripy trzymają wieniec, wsteczny
+						# z prawego drążka (zatrzask xr_main._air_reverse).
+						h = "Automat zmienia biegi sam; wsteczny: prawy drążek w dół na postoju, w górę - jazda."
 					elif _xr and GameSettings.transmission == "auto":
 						# W goglach wsteczny jest pod gripem ręki z gazem
 						# (car.dedicated_reverse), hamulec na postoju nic nie włącza.

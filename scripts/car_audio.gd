@@ -100,7 +100,9 @@ func _audio_step(delta: float) -> void:
 	# Parametry z auta, wygładzone (stała czasowa ~50 ms).
 	var k := clampf(delta * 20.0, 0.0, 1.0)
 	_rpm = lerpf(_rpm, car.engine_rpm, k)
-	var pedal := car.throttle if not (car.gear < 0 and car.automatic) else car.brake
+	# Ta sama reguła co StuntCar._drive_pedal(): przy osobnym wstecznym
+	# (dedicated_reverse) na R gaz jest gazem.
+	var pedal := car.brake if car.pedals_swapped() else car.throttle
 	_load = lerpf(_load, pedal, k)
 	var slip := 0.0
 	var wet := 0.0
