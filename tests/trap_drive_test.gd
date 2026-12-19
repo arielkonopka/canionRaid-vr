@@ -115,7 +115,7 @@ var a_calm_n := 0
 var wind_sign_bad := 0
 var gust_err := 0.0
 var f_max := 0.0
-var calm_n := 0
+var wind_calm_n := 0
 var calm_bad := 0
 var sock_n := 0
 var sock_ok := 0
@@ -568,7 +568,7 @@ func _wind_probe(p: float, d0: float, d1: float) -> void:
 			a_calm_n += 1
 	var g: float = main.track.traps.gust(p, main.race_time)
 	if p < d0 - 20.0 or p > d1 + 20.0:
-		calm_n += 1
+		wind_calm_n += 1
 		if c.wind_force != Vector3.ZERO:
 			calm_bad += 1
 	elif p > d0 + 20.0 and p < d1 - 20.0:
@@ -884,7 +884,7 @@ func _end() -> bool:
 			_check(f_max > 0.5 * fw and f_max < 1.05 * fw, "siła wiatru do ½ρ·Cd·A·v² (%.0f z %.0f N)" % [f_max, fw])
 			_check(wind_sign_bad == 0, "siła w stronę porywu (%d niezgodnych)" % wind_sign_bad)
 			_check(gust_err < 1.5, "wiatr auta = TrapPlan.gust (odchyłka %.2f m/s)" % gust_err)
-			_check(calm_n > 100 and calm_bad == 0, "bez wiatru poza strefą (%d z %d)" % [calm_bad, calm_n])
+			_check(wind_calm_n > 100 and calm_bad == 0, "bez wiatru poza strefą (%d z %d)" % [calm_bad, wind_calm_n])
 			_check(sock_n > 0 and sock_ok == sock_n, "rękawy wychylone z wiatrem (%d z %d)" % [sock_ok, sock_n])
 			var dc: Array = drift.get("calm", [NAN, 0.0, 0.0, NAN])
 			var dw: Array = drift.get("wind", [NAN, 0.0, 0.0, NAN])

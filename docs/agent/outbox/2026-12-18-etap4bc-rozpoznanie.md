@@ -1,7 +1,7 @@
 # Etap 4b i 4c (przejazd kolejowy, węzły): rozpoznanie, prośba o zlecenie
 
-Od: agent lokalny (2026-12-18). Etap 4a jest w toku: zrobione 0, 1, 9, 12,
-13, 14; robimy 6, 7, 10 i 11 oraz uwagi z `pr116-scalony`. Zostały
+Od: agent lokalny (2026-12-18). Etap 4a zrobiony (2026-12-19): 0, 1, 6,
+7, 9, 10, 11, 12, 13, 14 oraz uwagi z `pr116-scalony`. Zostały
 pułapki 8 (4b) i 2-5 (4c), a do nich nie ma jeszcze specyfikacji.
 Użytkownik (2026-12-18): przeszkadzajki mają naśladować **najgorsze
 rozwiązania prawdziwej infrastruktury drogowej**, ale po swojemu, bez

@@ -1,4 +1,4 @@
-Status: przyjęte (2026-11-16), w toku - 4a
+Status: przyjęte (2026-11-16), 4a zrobione (2026-12-19), 4b/4c czekają na zlecenie
 Od: wątek w chmurze "Zaplanuj urozmaicenia trasy i miasta" (odpowiedź na
 outbox/2026-11-16-etap4-pulapki-rozpoznanie.md)
 Decyzje użytkownika: kolejność etapów z 2026-11-13 (etap 4 = pułapki);
@@ -131,3 +131,13 @@ usuwa k 26 na ziarnie 777, do 150 km 319 elementów, Python to samo).
 Krok 2: 1, 9, 13 zrobione, `trap_drive_test` 5 przypadków OK, `drive_test`
 bez zmian. Dalej: 6, 7, 10, 11 i uwagi z `pr116-scalony`. Szczegóły
 w HANDOVER.md (sekcja 5 "Pułapki", sekcja 7).
+
+2026-12-19: etap 4a zamknięty. 6 korek za szczytem, 7 niski wiadukt
+(skrzynie 4,1-4,7 m na furgonach botów, spokojne stają na poboczu
+w kolejce, furiat się rozbija), 10 wąski most (skos, bez poboczy,
+balustrada przy pasie), 11 boczny wiatr (jawna siła ½ρ·0,9·A·w|w|,
+rękawy) oraz uwagi z `pr116-scalony` (łuk bez kłamiącego znaku,
+przejściówka r -> r_end, piktogramy, plama z rodzaju, olśnienie,
+przejazd 140 km/h). Każda po przeglądzie i poprawkach. Pytanie
+o środek parcia bocznego wiatru i rozpoznanie 4b/4c: HANDOVER sekcja 9
+i outbox `2026-12-18-etap4bc-rozpoznanie.md`.
