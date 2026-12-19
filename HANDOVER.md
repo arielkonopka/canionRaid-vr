@@ -907,6 +907,22 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   `BotDriver._update_rail` nie hamuje przed autami i nie ma kolizji.
   Każda pułapka z postojem musi sama ustawiać kolejkę dla aut na szynie
   (korek: `_jam_join`, wiadukt: miejsca w kolejce `_low_stop_d`).
+- **Bot "zamarza" na początku łuku i wyjeżdża ~1 m na zewnątrz** →
+  `EndlessTrack.samples_from` sklejało kawałki ze zdublowaną próbką na
+  styku, a szukanie najbliższej próbki w `BotDriver` idzie tylko do
+  ściśle bliższej - stawało na duplikacie. Duplikat usuwany (zostaje
+  pierwsza próbka nowego kawałka, z meta).
+- **Budynki dużego miasta stoją na jezdni (auto wbija się w
+  `HwyBuildingsCollision`)** → `HighwayScenery._box_xf` kładło front
+  budynku w poprzek drogi (stary błąd, widoczny dopiero w dużym mieście
+  na km 100-105). Poprawione; `highway_gen_test` mierzy teraz zasięg
+  w poprzek z obu osi poziomych. Zostało: budynki liczone z szerokości
+  na początku kawałka (`edges_for(samples[0].width)`), poszerzenie dalej
+  w tym samym kawałku w mieście mogłoby je przybliżyć.
+- **Testy z botami raz przechodzą, raz nie (waśń gangów w pomiarze)** →
+  `FeudDirector.rng` nie był ziarnowany; teraz w
+  `xr_main._reset_bot_pattern` od numeru odcinka jak `_bot_rng`.
+  `trap_drive_test` (luk, luk3) wyjmuje bota pomiarowego z waśni.
 - **"Identifier SegmentCode not declared" (i podobne `class_name`)
   w świeżym worktree** → brak `.godot/` (cache klas). Najpierw
   `godot --headless --import --xr-mode off </dev/null`.
@@ -1755,13 +1771,21 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   łuk, który się nie mieści, nie jest pułapką - generator wywołuje
   `TrapPlan.drop(k)` na początku prostej, przed kawałkiem ze znakiem
   (żadnego znaku bez łuku). Krzywizna toru dla bota liczona w poziomie
-  (na grzbietach były impulsy). Piktogramy A-12c / A-19. Plama
+  (na grzbietach były impulsy); `head_err` w poziomie, a powyżej 8 m/s
+  spokojny i wściekły bot sterują wg kierunku jazdy, nie osi nadwozia
+  (w łuku nadwozie patrzy ~1° do środka i człon kursu walczył ze
+  skrętem). Piktogramy A-12c / A-19. Plama
   `patch_<rodzaj><poziom>`: wygląd z rodzaju, grip z poziomu.
   `trap_drive_test`: luk (trasa 18), plama (74), zw_tunel (35),
   roboty (78), drzewa (123), korek (288), wiadukt_niski (109),
-  most_waski (258), wiatr (159), luk140 i luk3 (997 od km 98,
+  most_waski (258), wiatr (159), luk140 i luk3 (trasa 1203 od km 98,
   `EndlessTrack.test_start_dist`; luk140 = fizycznie 140 km/h przez łuk
-  poziomu 3 - auto wypada albo się ślizga). Poziom 3 zawsze ze znakiem
+  poziomu 3 - auto wypada albo się ślizga). Łuk pułapki 0/14 nie
+  powstaje w mieście (`_plan_busy` + `cities_between`: duże miasto 5 km
+  bez zmiany ograniczenia mieściło cały łuk przy 30 km/h - to nie
+  pułapka). Plama nie dostaje ogólnego znaku A-15 30 m przed sobą (jest
+  znak z TrapPlan wg poziomu; drugi psuł drabinkę ostrzeżeń); HUD
+  tak samo. Poziom 3 zawsze ze znakiem
   60 m (`SIGN_AT_3 = true`, decyzja użytkownika 2026-11-17).
   Zostały: 8 przejazd kolejowy (4b) i 2-5 węzły (4c) - czekają na
   zlecenie chmury (outbox `2026-12-18-etap4bc-rozpoznanie.md`).

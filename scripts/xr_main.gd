@@ -3386,9 +3386,12 @@ func _restart_section() -> void:
 
 
 ## Boty w odcinku: ten sam rozkład przy każdej próbie (ziarno = numer
-## odcinka), pierwszy po 6 s.
+## odcinka), pierwszy po 6 s. Losowość waśni też od odcinka (FeudDirector:
+## "powtarzalność odcinka - jak _bot_rng"; bez tego testy z botami bywały
+## niepowtarzalne).
 func _reset_bot_pattern(section: int) -> void:
 	_bot_rng.seed = section * 7919 + 17
+	feud.rng.seed = section * 7919 + 29
 	_bot_timer = 6.0
 
 
