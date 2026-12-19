@@ -71,10 +71,14 @@ func _process(delta: float) -> void:
 static func bake_all() -> void:
 	if not _cone_wavs.is_empty():
 		return
+	var t0 := Time.get_ticks_usec()
 	for v in range(CONE_VARIANTS):
 		_cone_wavs.append(AudioUtil.wav(bake(false, v), MIX_RATE))
 	for v in range(POST_VARIANTS):
 		_post_wavs.append(AudioUtil.wav(bake(true, v), MIX_RATE))
+	# Raz na proces; w logu gogli (./quest.sh log) widać czas na Queście.
+	Perf.add("pacholki_wypal", t0)
+	print("ConeAudio: wypalenie próbek %d ms" % ((Time.get_ticks_usec() - t0) / 1000))
 
 
 static func wavs(post: bool) -> Array[AudioStreamWAV]:

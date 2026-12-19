@@ -274,6 +274,10 @@ func _ready() -> void:
 			for n in [car, origin]:
 				n.add_to_group(WorldOrigin.GROUP)
 			car.tank_kwh = StuntCar.TANK_KWH_DEFAULT * 4.0
+			# Dźwięk pachołków: próbki wypalane tu, przy wczytaniu sceny
+			# (~40 ms na PC, na Queście kilka razy dłużej), a nie w jeździe.
+			cone_audio = ConeAudio.new()
+			add_child(cone_audio)
 		_demo_track.queue_free()
 		add_child(et)
 		track = et
@@ -1696,7 +1700,7 @@ func _knock_cones() -> void:
 	if not (_endless and track.autostrada and track.sections):
 		return
 	if cone_audio == null:
-		# Próbki wypalane przy pierwszym kroku trasy, nie przy pierwszym uderzeniu.
+		# Zwykle już z _ready (autostrada); tu tylko na wszelki wypadek.
 		cone_audio = ConeAudio.new()
 		add_child(cone_audio)
 	if race_state != Race.RACING:

@@ -44,9 +44,8 @@ func _initialize() -> void:
 
 
 func _unit() -> void:
-	var t0 := Time.get_ticks_usec()
+	# Zwykle już wypalone w xr_main._ready (czas wypisuje sam bake_all).
 	ConeAudio.bake_all()
-	print("  wypalenie próbek: %.0f ms" % ((Time.get_ticks_usec() - t0) / 1000.0))
 	for post in [false, true]:
 		var ws: Array[AudioStreamWAV] = ConeAudio.wavs(post)
 		for i in range(ws.size()):
@@ -188,7 +187,9 @@ func _end() -> bool:
 		_check(main.cones_hit >= 20, "auto przewraca pachołki w strefie (%d)" % main.cones_hit)
 		_check(dup == 0 and ca.played == keys.size(), "dokładnie jeden dźwięk na pachołek (powtórzeń %d)" % dup)
 		_check(silent == 0 and knocked <= ca.played, "każdy przewrócony ma dźwięk (bez dźwięku %d z %d)" % [silent, knocked])
-		_check(ca.peak_active <= ConeAudio.MAX_VOICES, "pula nie przekroczona (%d / %d)" % [ca.peak_active, ConeAudio.MAX_VOICES])
+		# Informacyjnie: peak_active z budowy nie przekroczy puli; pulę
+		# naprawdę sprawdza część z 20 uderzeniami naraz (wyżej).
+		print("  głosów naraz w jeździe: %d z %d" % [ca.peak_active, ConeAudio.MAX_VOICES])
 		for k in by_kind:
 			var arr: Array = by_kind[k]
 			if arr.size() < 2:

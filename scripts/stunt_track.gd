@@ -3098,7 +3098,7 @@ func _closed_barrier(xf: Transform3D) -> void:
 ## Przejechanie pachołków / słupków: auto w d, w poprzek x (od osi naszej
 ## jezdni), pół szerokości half_w, długość ~4,5 m. Zwraca ile przewrócono;
 ## do out dopisuje {"kind", "pos" (globalna), "key"} każdego (dźwięk, ConeAudio).
-func knock_items(d: float, x: float, half_w: float, speed: float, side: float, out: Array = []) -> int:
+func knock_items(d: float, x: float, half_w: float, speed: float, side: float, out: Array) -> int:
 	var n := 0
 	for it in _knock:
 		if it[4] or absf(float(it[0]) - d) > 2.4 or absf(float(it[1]) - x) > half_w + 0.15:
