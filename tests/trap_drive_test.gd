@@ -10,14 +10,17 @@ extends SceneTree
 ## wiadukt_niski (7, trasa 109: 39,8 km, poziom 2),
 ## most_waski (10, trasa 258, 41 km, poziom 1),
 ## wiatr (11, trasa 159: estakada 54,2 km, poziom 2), luk140 (0 poziom 3,
-## trasa 997 od km 98: drugi przejazd ze spec - fizycznie 140 km/h przez łuk,
-## auto ma wypaść albo się ślizgać; trasa startuje od START, bo poziom 3 jest
-## za km 100), luk3 (ten sam łuk poziomu 3 sprawdzany jak luk: kształt, znaki
-## i bot przy limicie na R r_end - punkt 4 przeglądu PR #116).
+## trasa 1203 od km 98, łuk w km 106,95: drugi przejazd ze spec - fizycznie
+## 140 km/h przez łuk, auto ma wypaść albo się ślizgać; trasa startuje od
+## START, bo poziom 3 jest za km 100), luk3 (ten sam łuk poziomu 3
+## sprawdzany jak luk: kształt, znaki i bot przy limicie na R r_end - punkt 4
+## przeglądu PR #116). Trasa 997 miała ten łuk w km 102,15 - w dużym mieście
+## (km 100-105, 30 km/h), gdzie łuk pułapki już nie powstaje
+## (TrapPlan._plan_busy); przypięte auto jedzie przez to miasto.
 
 const KINDS := {"luk": [18, 0], "plama": [74, 12], "zw_tunel": [35, 1], "roboty": [78, 13], "drzewa": [123, 9],
 		"korek": [288, 6], "wiadukt_niski": [109, 7], "most_waski": [258, 10], "wiatr": [159, 11],
-		"luk140": [997, 0], "luk3": [997, 0]}
+		"luk140": [1203, 0], "luk3": [1203, 0]}
 const START := {"luk140": 98000.0, "luk3": 98000.0}
 
 var main

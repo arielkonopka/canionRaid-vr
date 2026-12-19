@@ -154,6 +154,12 @@ static func _city_side(samples: Array, c: Dictionary, side: int, edges: Vector2,
 
 ## Transformacja pudła (jednostkowe, podstawa w y = 0) stojącego na
 ## ziemi (y = 0) w punkcie dystans `d`, przesunięcie w bok `lat`.
+## size = (front wzdłuż drogi, wysokość, głębokość w poprzek drogi) - jak
+## liczy _city_side (d += w, lat z depth * 0.5). Lokalne X wzdłuż drogi,
+## Z w bok od jezdni. Wcześniej X (front) szło w poprzek: w dużym mieście
+## (front do 34 m) pudło z kolizją wchodziło do 8 m na jezdnię - auto
+## przypięte do prawego pasa stawało na budynku w km 100,6 (trasa 997,
+## trap_drive_test -- luk3).
 static func _box_xf(samples: Array, d: float, lat: float, size: Vector3) -> Transform3D:
 	var fr := frame_at(samples, d)
 	var right: Vector3 = (fr["right"] as Vector3) * Vector3(1, 0, 1)
@@ -161,7 +167,8 @@ static func _box_xf(samples: Array, d: float, lat: float, size: Vector3) -> Tran
 	var fwd := Vector3.UP.cross(right).normalized()
 	var p: Vector3 = (fr["pos"] as Vector3) + right * lat
 	p.y = 0.0
-	var basis := Basis(right * size.x, Vector3.UP * size.y, -fwd * size.z)
+	# fwd x UP = right: baza prawoskrętna (bez odbicia - ściany i normalne).
+	var basis := Basis(fwd * size.x, Vector3.UP * size.y, right * size.z)
 	return Transform3D(basis, p)
 
 

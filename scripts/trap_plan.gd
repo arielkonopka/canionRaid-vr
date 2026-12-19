@@ -269,14 +269,18 @@ func _busy(d0: float, d1: float) -> bool:
 ## Plan trasy (bez niego - Python, testy): zmiana ograniczenia, stacja
 ## i warsztat (ze znakiem zjazdu SERVICE_SIGN_DIST przed), skocznia
 ## w [d0, d1]. Tam generator dzieli odcinki albo kładzie moduł przez
-## znacznik łuku.
+## znacznik łuku. Także miasto: łuk pułapki to zakręt autostrady przy
+## 140 km/h, w mieście (30 km/h) nie jest pułapką. Małe miasto (1 km)
+## łapały już zmiany ograniczenia, duże (5 km) mieściło całe okno łuku
+## bez zmiany - łuk poziomu 3 w km 102 trasy 997 (trap_drive_test -- luk3).
 func _plan_busy(d0: float, d1: float) -> bool:
 	var p: HighwayPlan = structures.plan if structures else null
 	if p == null:
 		return false
 	var d1s := d1 + TrackGenerator.SERVICE_SIGN_DIST
 	return not (p.limit_changes(d0, d1).is_empty() and p.stations_between(d0, d1s).is_empty()
-			and p.workshops_between(d0, d1s).is_empty() and p.jumps_between(d0, d1).is_empty())
+			and p.workshops_between(d0, d1s).is_empty() and p.jumps_between(d0, d1).is_empty()
+			and p.cities_between(d0, d1).is_empty())
 
 
 ## Pułapki, których zapowiedź albo treść wypada w [d0, d1).

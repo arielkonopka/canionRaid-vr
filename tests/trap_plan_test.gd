@@ -88,6 +88,11 @@ func _invariants(tp: TrapPlan, d1: float, label: String) -> void:
 			_fail("%s: łuk bez prostej %s" % [label, tr])
 		if (t == 0 or t == 14) and TrapPlan.curve_shape(tr).is_empty():
 			_fail("%s: łuk się nie mieści (znak bez łuku) %s" % [label, tr])
+		# Łuk pułapki to zakręt autostrady - nie w mieście (duże miasto 5 km
+		# mieściło całe okno łuku bez zmiany ograniczenia).
+		if (t == 0 or t == 14) and tp.structures.plan != null \
+				and not tp.structures.plan.cities_between(float(tr["d"]) - TrapPlan.STRAIGHT_BEFORE, float(tr["d"]) + 550.0).is_empty():
+			_fail("%s: łuk pułapki w mieście %s" % [label, tr])
 		var need := {1: 1, 7: 3, 10: 2, 11: 6}
 		if need.has(t):
 			var ok := false
