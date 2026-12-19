@@ -923,6 +923,16 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   `FeudDirector.rng` nie był ziarnowany; teraz w
   `xr_main._reset_bot_pattern` od numeru odcinka jak `_bot_rng`.
   `trap_drive_test` (luk, luk3) wyjmuje bota pomiarowego z waśni.
+  Ziarno nie daje pełnej powtarzalności (3-17 waśni na przebieg - zależą
+  od chwil wyprzedzeń), więc testy z botami nadal trzeba czytać ze
+  świadomością waśni. `section_drive_test`: bot, który był wściekły albo
+  wstrzymany, ma do 6 s (`RETURN_S`) na powrót z zamkniętego pasa
+  (`end_feud` zeruje szał od razu, a spokojny bot zjeżdża ~3 s) - próbki
+  wypisywane osobno ("powrót po szale/waśni").
+- **`section_drive_test -- roboty`: "pachołki w kawałku ze strefą (24)"** →
+  test liczył tylko kawałek pod `p + 100`, a strefa bywa w dwóch
+  kawałkach (podział na granicach pułapek). Liczy teraz wszystkie
+  kawałki pokrywające strefę (81).
 - **"Identifier SegmentCode not declared" (i podobne `class_name`)
   w świeżym worktree** → brak `.godot/` (cache klas). Najpierw
   `godot --headless --import --xr-mode off </dev/null`.
@@ -1753,6 +1763,11 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   **na postoju ręczny, nie hamulec** (patrz pułapka niżej). Furiat
   jedzie dalej i się rozbija (`close_chase "trap"` płaci jak "wreck").
   Wysoki na szynie przy belce: poza wzrokiem znika, w zasięgu wybucha.
+  Wysoki czekający w kolejce (`BotDriver.low_waiting()`, do
+  `LOW_SHOULDER` przed miejscem) nie zaczyna waśni gangów i nie jest
+  celem `on_overtake` / `on_near` (`xr_main._feud_scan`) - wściekły bot
+  porzucał miejsce, a wściekły za nim (bez `_find_lead`) wjeżdżał
+  w stojących. Zderzenie i sojusz przeciw graczowi działają dalej.
   **10 wąski most** - `TrapPlan.bridge_w(d)` (skos L = W·S, 163-228 m,
   smoothstep, pamięć mostów na odcinek k bez alokacji), najpierw znikają
   pobocza, potem zwężają się pasy (`HighwayGenerator.lane_center`,
@@ -2758,6 +2773,23 @@ nie - komfort VR i wydajność na Queście ocenia użytkownik.
   bywa na 45-56 km - przebieg trwa 11-13 min; zewnętrzny `timeout 400`
   ucina go bez żadnego wyniku (objaw: pusta linia po "== roboty").
 
+- **Etap 4a, krok 3 (2026-12-19)**: pułapki 6 (korek), 7 (niski
+  wiadukt), 10 (wąski most), 11 (boczny wiatr) i przegląd PR #116 -
+  każda w osobnym worktree (workflow), przegląd, poprawki, niezależna
+  weryfikacja; przeniesione `cherry-pick` (sekcja 3). Pełny przebieg
+  wykrył i naprawiono: zdublowaną zmienną po scaleniu testu, bliźniaka
+  Pythona bez pułapki 13 (`section_plan_test` 341 -> 340), budynki
+  dużego miasta na jezdni (stary błąd `_box_xf`), łuk pułapki w mieście,
+  drugi znak A-15 przed plamą, bota stającego na styku kawałków i kurs
+  bota z osi nadwozia, niepowtarzalne waśnie (ziarno od odcinka),
+  wysoki bot w kolejce porzucający miejsce przez waśń, licznik pachołków
+  w `section_drive_test -- roboty`. Testy na końcu (2026-12-19):
+  `./quest.sh test` OK; `trap_drive_test` wszystkie 11 OK;
+  `structure_drive_test` 7 OK; `section_drive_test` domyślny, zwezenie,
+  roboty, jedna, dwa, trzy OK; `segment_event_test`, `oncoming_play`,
+  `feud_play`, `extremist_play`, `horn_control` OK; `drive_test` 95 x
+  soft/sport/stiff x auto/manual 24,00-24,17 (bez zmian).
+
 ## 8. Kolejka zadań
 
 Kolejność to kolejność próśb użytkownika; zapytaj, od czego zacząć.
@@ -3139,6 +3171,10 @@ Propozycje (do uzgodnienia):
   `nearest_sample`. Zmierzyć na sprzęcie.
 
 ## 9. Otwarte pytania do użytkownika
+
+- (2026-12-19) Niski wiadukt: wysokie boty czekające w kolejce przed
+  belką są odporne na wszczęcie waśni gangów (decyzja agenta, żeby nie
+  porzucały miejsca i nie było karamboli w kolejce). Zostawić?
 
 - (2026-12-19) Boczny wiatr: środek parcia bocznego auta jest 0,18 m za
   środkiem masy (z pudeł kolizji), więc w porywie auto skręca nosem pod

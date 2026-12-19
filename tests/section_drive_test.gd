@@ -266,8 +266,16 @@ func _physics_process(_delta: float) -> bool:
 			barrier_elsewhere = _median_hit(float(z2["start"]) - 300.0)
 	if phase == 0 and p > ZONE_FROM:
 		phase = 1
-		var chunk: StuntTrack = main.track._chunk_for(p + 100.0)
-		items_seen = chunk._knock.size()
+		# Strefa bywa w dwóch kawałkach (generator dzieli też na granicach
+		# pułapek) - liczyć wszystkie kawałki, które ją pokrywają.
+		var seen := {}
+		var d := ZONE_FROM
+		while d <= ZONE_TO:
+			var chunk: StuntTrack = main.track._chunk_for(d)
+			if chunk != null and not seen.has(chunk):
+				seen[chunk] = true
+				items_seen += chunk._knock.size()
+			d += 50.0
 	if phase == 1 and p > ZONE_FROM + 650.0:
 		hits_clean = main.cones_hit
 		phase = 2
