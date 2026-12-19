@@ -57,6 +57,12 @@ func _process(_d: float) -> bool:
 			_check((t.basis * Vector3.DOWN).z < -0.9, "dłoń %s - palce do przodu" % s)
 			_check((t.basis * Vector3.FORWARD).x * inward > 0.9, "dłoń %s - wnętrze do środka koła" % s)
 			_check(PlayerDummy.wrist_local(s).z > 0.04, "dłoń %s - nadgarstek za kontrolerem (%.3f)" % [s, PlayerDummy.wrist_local(s).z])
+		# HAND_OFFSET.x lustrzanie: obie dłonie na zewnątrz wieńca (prawa +X,
+		# lewa -X) - błąd znaku przesunąłby lewą dłoń do środka koła.
+		var wl := PlayerDummy.wrist_local("L")
+		var wr := PlayerDummy.wrist_local("R")
+		_check(wr.x > 0.01 and absf(wl.x + wr.x) < 1e-4 and absf(wl.y - wr.y) < 1e-4 and absf(wl.z - wr.z) < 1e-4,
+				"nadgarstki L/R lustrzane w X, prawy na zewnątrz (L %s, R %s)" % [wl, wr])
 		for k in range(2):
 			var n := Node3D.new()
 			root.add_child(n)

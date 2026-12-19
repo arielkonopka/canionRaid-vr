@@ -13,7 +13,10 @@ UWAGA: wierzchołki liczone w osiach Godota, a eksporter OBJ (forward -Z,
 up Y) drugi raz zamienia osie (x, y, z) -> (x, z, -y). W zapisanych plikach
 palce są w -Y, wnętrze dłoni w -Z, nadgarstek w +Y. Gra to kompensuje
 (PlayerDummy.dummy_hand_transform) - po zmianie eksportu trzeba zmienić też
-tamten obrót (objaw złego: dłonie "chwytają kierownicę od spodu").
+tamten obrót, a razem z nim stałe PlayerDummy.MESH_WRIST (nadgarstek w osiach
+pliku, teraz +Y) i HAND_OFFSET (przesunięcie "haka" dłoni na wieniec) - objaw
+złego: dłonie "chwytają kierownicę od spodu", przedramię nie trafia
+w nadgarstek.
 """
 import bpy, sys, math, os
 from mathutils import Vector, Matrix

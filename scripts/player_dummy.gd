@@ -35,7 +35,8 @@ const HAND_ROLL_DEG := 0.0
 ## aim pose Questa ma zero z przodu kontrolera, prawdziwa pięść jest
 ## trochę dalej z tyłu i niżej.
 const HAND_OFFSET := Vector3(0.032, 0.0, 0.032)
-## Nadgarstek w siatce (osie pliku OBJ): góra siatki dłoni.
+## Nadgarstek w siatce (osie pliku OBJ): góra siatki dłoni. Po ponownym
+## eksporcie (tools/prepare_dummy_hands.py) zmienia się razem z obrotem.
 const MESH_WRIST := Vector3(0.0, 0.045, 0.0)
 
 
@@ -53,6 +54,8 @@ static func dummy_hand_transform(side: String) -> Transform3D:
 ## Nadgarstek dłoni w układzie kontrolera (cel IK ramienia).
 static func wrist_local(side: String) -> Vector3:
 	return dummy_hand_transform(side) * MESH_WRIST
+
+
 ## Ramię dłuższe, gdy kontroler jest dalej, niż sięga (użytkownik
 ## 2026-11-13: "dłonie odrywają się od rąk" - dłoń jedzie z kontrolerem,
 ## a bark manekina siedzi przy fotelu, nie przy prawdziwym barku gracza).
@@ -68,6 +71,8 @@ var _upper: Array[int] = []           # upper_arm.L, upper_arm.R
 var _hand: Array[int] = []            # hand.L, hand.R
 var _replay := false                  # dłonie tułowia widoczne (powtórka)
 var _arm_len: Array[float] = []       # bark - nadgarstek przy wyproście [m]
+## wrist_local("L"/"R") policzone raz - stałe, a update() idzie co klatkę.
+var _wrist: Array[Vector3] = [wrist_local("L"), wrist_local("R")]
 var _thigh_r := -1
 var _foot_r := -1
 var _thigh_rest: Quaternion
@@ -209,7 +214,7 @@ func update(throttle: float, brake: float, delta: float, clutch := 0.0) -> void:
 		if replay_hands.size() == 2 and car:
 			cxf = car.global_transform * replay_hands[k]
 		# Cel IK: nadgarstek siatki dłoni kontrolera (za kłykciami, od kierowcy).
-		var wrist := cxf * wrist_local("L" if k == 0 else "R")
+		var wrist := cxf * _wrist[k]
 		_targets[k].global_position = wrist
 		# Za daleko - ramię wydłużone wzdłuż kości (Y), łańcuch wtedy prosty.
 		var ua := _upper[k]

@@ -21,7 +21,9 @@ const RIM_R := 0.188
 ## 12 klatkach zrzut łapał poprzednie ujęcie, okno w tle na Waylandzie).
 const HOLD := 40
 ## [nazwa, kąt kierownicy, ujęcie]
-## Ujęcia "s_" - studio (bez auta, samo koło).
+## Ujęcia "s_" - studio (bez auta, samo koło). _studio_setup chowa main
+## i go nie przywraca, więc ujęcia studio muszą być na końcu listy (ujęcie
+## z autem po studyjnym dałoby pustą scenę).
 const SHOTS := [["fotel_prosto", 0.0, "eye"], ["fotel_60", 60.0, "eye"], ["bok_60", 60.0, "side"],
 		["bok_prosto", 0.0, "side"],
 		["studio_kierowca", 0.0, "s_driver"], ["studio_kierowca_60", 60.0, "s_driver"],
