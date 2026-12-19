@@ -1350,7 +1350,7 @@ func _tire_peak_force(w: Wheel) -> float:
 
 
 func _brake_torque_for(w: Wheel, i: int, h: float) -> float:
-	var pedal := throttle if (gear < 0 and automatic and not dedicated_reverse) else brake
+	var pedal := throttle if pedals_swapped() else brake
 	# Hamulce rosną z masą jak w prawdziwych autach (większe tarcze
 	# i zaciski): bez tego auto 2500 kg miało hamulce auta 1150 kg, ABS
 	# się nie włączał, a 100-0 km/h trwało 55 m (pomiar grip_test).
@@ -1683,7 +1683,27 @@ func _driven_omega() -> float:
 ## jest gazem, a pedał gazu hamulcem - tak, jak gracz tego oczekuje.
 ## W manualu wsteczny to zwykły bieg: gaz to gaz.
 func _drive_pedal() -> float:
-	return brake if (gear < 0 and automatic and not dedicated_reverse) else throttle
+	return brake if pedals_swapped() else throttle
+
+
+## Czy pedały są zamienione (automat na R bez osobnego wstecznego: hamulec
+## jedzie, gaz hamuje). Wspólna reguła dla napędu, świateł stop i dźwięku.
+func pedals_swapped() -> bool:
+	return gear < 0 and automatic and not dedicated_reverse
+
+
+## Napis w okienku biegu: tryb i bieg ("A3", "M1", "N", "R"). Przy
+## osobnym wstecznym (grip, zatrzask kierownicy w powietrzu) żądany kierunek
+## czeka na zatrzymanie auta - wtedy w fazie blink napis zamienia się
+## na docelowy bieg (miganie), żeby gracz widział, że żądanie przyjęto.
+func gear_text(blink: bool) -> String:
+	var shown := _pending_gear if _shift_timer > 0.0 else gear
+	if blink and dedicated_reverse and _shift_timer <= 0.0 \
+			and reverse_request != (shown < 0) and (reverse_request or shown < 0):
+		shown = -1 if reverse_request else 1
+	var g := "R" if shown < 0 else ("N" if shown == 0 else str(shown))
+	# Tryb i bieg w okienku obrotomierza (dawny napis pod zegarami).
+	return ("A" if automatic else "M") + g if shown > 0 else g
 
 
 func _clutch_slipping() -> bool:
@@ -1933,15 +1953,14 @@ func _visual_step(delta: float) -> void:
 		_concept_steer.basis = Basis(_concept_steer_axis, -wa)
 	if _tail_mat:
 		# Światła pozycyjne słabo, stop mocno.
-		var stop := maxf(brake if not (gear < 0 and automatic) else throttle, handbrake)
+		# Pedał hamowania jak w _drive_pedal(): zamiana tylko w automacie
+		# bez osobnego wstecznego.
+		var stop := maxf(throttle if pedals_swapped() else brake, handbrake)
 		var e := snappedf(0.4 + 2.6 * stop, 0.05)
 		if e != _tail_mat.emission_energy_multiplier:
 			_tail_mat.emission_energy_multiplier = e
 	if gauges:
-		var shown := _pending_gear if _shift_timer > 0.0 else gear
-		var g := "R" if shown < 0 else ("N" if shown == 0 else str(shown))
-		# Tryb i bieg w okienku obrotomierza (dawny napis pod zegarami).
-		gauges.set_gear(("A" if automatic else "M") + g if shown > 0 else g)
+		gauges.set_gear(gear_text((Time.get_ticks_msec() / 300) % 2 == 1))
 	if gauges:
 		gauges.update_values(absf(speed) * 3.6, engine_rpm, damage)
 		gauges.set_fuel(fuel)
