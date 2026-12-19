@@ -33,9 +33,11 @@ func _initialize() -> void:
 
 func _python_twin() -> void:
 	var sp := StructurePlan.new(SegmentCode.new(777))
-	var expect := [[18, 2, 21800.0, 22320.0, 0.0], [19, 4, 23000.0, 24200.0, 0.0],
-			[23, 4, 27800.0, 30200.0, 0.0], [27, 2, 32600.0, 32970.0, 85.4],
-			[30, 3, 36200.0, 36214.0, 23.6], [34, 1, 41000.0, 41400.0, 0.0]]
+	# Gęstość 2026-12-19 (kalendarz budowli od km 1): pierwsza budowla na
+	# 2,6 km (wcześniej most na 21,8 km).
+	var expect := [[2, 1, 2600.0, 3000.0, 0.0], [5, 2, 6200.0, 6470.0, 0.0],
+			[8, 3, 9800.0, 9814.0, 0.0], [9, 1, 11000.0, 12300.0, 0.0],
+			[13, 2, 15800.0, 16320.0, 0.0], [14, 6, 17000.0, 17700.0, 0.0]]
 	var zs := sp.zones(0.0, 100000.0)
 	for i in expect.size():
 		var e: Array = expect[i]
@@ -46,14 +48,15 @@ func _python_twin() -> void:
 		if int(z["k"]) != int(e[0]) or int(z["structure"]) != int(e[1]) or absf(float(z["start"]) - float(e[2])) > 0.01 \
 				or absf(float(z["end"]) - float(e[3])) > 0.01 or absf(float(z["h"]) - float(e[4])) > 0.01:
 			_fail("budowla %d: %s, Python %s" % [i, z, e])
-	for c in [[23600.0, 30.0, 0.05], [29000.0, 66.0, 0.055], [32800.0, 85.4, 0.0], [50000.0, 0.0, 0.0]]:
+	for c in [[23600.0, 30.0, 0.05], [29000.0, 66.0, 0.055], [50800.0, 85.4, 0.0], [70000.0, 5.68, 0.0]]:
 		if absf(sp.height_at(c[0]) - float(c[1])) > 0.01 or absf(sp.grade_at(c[0]) - float(c[2])) > 0.0005:
 			_fail("wysokość na %.0f m: %.3f / %.4f, Python %s" % [c[0], sp.height_at(c[0]), sp.grade_at(c[0]), c])
-	var g := sp.ground_at(32800.0)
-	if not bool(g["water"]) or absf(float(g["y"]) - 70.4) > 0.01:
-		_fail("rzeka pod mostem na 32,8 km: %s" % g)
-	if sp.piers(0.0, 100000.0).size() != 125:
-		_fail("filarów do 100 km: %d, Python 125" % sp.piers(0.0, 100000.0).size())
+	var g := sp.ground_at(50800.0)
+	if not bool(g["water"]) or absf(float(g["y"]) - 73.4) > 0.01:
+		_fail("rzeka pod mostem na 50,8 km: %s" % g)
+	# 166 (było 125): gęściej mosty i estakady od początku.
+	if sp.piers(0.0, 100000.0).size() != 166:
+		_fail("filarów do 100 km: %d, Python 166" % sp.piers(0.0, 100000.0).size())
 
 
 func _invariants(sp: StructurePlan, d1: float, label: String) -> void:

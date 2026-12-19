@@ -49,6 +49,7 @@ PATCH_GRIP = [0.85, 0.75, 0.6, 0.5]        # 12: przyczepność względem suchej
 PATCH_KIND = ["milled", "oil", "ruts", "gravel"]
 WORKS_TAPER = [1.0, 0.8, 0.6, 0.45]        # 13: skos robót x tyle
 WINDSOCK_STEP = 300.0
+LOOKBACK = 4                               # traps(): odcinki wstecz (korek 6 za długim podjazdem)
 
 
 def sign_d(level):
@@ -96,6 +97,9 @@ class TrapPlan:
         if t not in HANDLED:
             return None
         base = (k + (seg["trap_at"] + 0.5) / 4.0) * SEG_LEN
+        # Łuk (0, 14) i plama (12): pierwsze wolne miejsce z czterech ćwiartek
+        # odcinka, od trap_at (zawsze to samo dla kodu).
+        bases = [(k + ((seg["trap_at"] + i) % 4 + 0.5) / 4.0) * SEG_LEN for i in range(4)]
         tr = dict(k=k, trap=t, level=lvl)
         if t == 1:
             z = self._structure_in(k, 1)
@@ -103,11 +107,9 @@ class TrapPlan:
                 return None
             tr.update(d=z["end"], drop_start=z["end"] + DROP_GAP[lvl], glare=True)
         elif t == 6:
-            z = None
-            # Tylko podjazd kończący się w odcinku k (przegląd PR #114).
-            for c in self.st.zones(k * SEG_LEN, (k + 1) * SEG_LEN):
-                if c["structure"] == 4 and k * SEG_LEN <= c["end"] < (k + 1) * SEG_LEN:
-                    z = c
+            # Podjazd odcinka k (SegmentCode wymusza go pułapką 6); jeden na
+            # odcinek, więc bez dwóch korków w jednym miejscu (przegląd PR #114).
+            z = self._structure_in(k, 4)
             if z is None:
                 return None
             q_end = z["end"] + QUEUE_GAP[lvl]
@@ -146,7 +148,8 @@ class TrapPlan:
                           late_arrow=lvl >= 1, ghost_lines=lvl >= 2)
         elif t in (0, 14):
             # (GDScript sprawdza tu też plan trasy - tu go nie ma.)
-            if self._busy(base - STRAIGHT_BEFORE, base + 500.0):
+            base = self._free(bases, STRAIGHT_BEFORE, 500.0)
+            if base is None:
                 return None
             for j in (1, 2):
                 pr = self.trap(k - j) if k >= j else None
@@ -161,13 +164,21 @@ class TrapPlan:
             if curve_shape(tr) is None:
                 return None
         elif t == 12:
-            if self._busy(base - 100.0, base + 200.0):
+            base = self._free(bases, 100.0, 200.0)
+            if base is None:
                 return None
             pc = self.trap(k - 1) if k >= 1 else None
             if pc and pc["trap"] in (0, 14) and pc["d"] + 500.0 > base - 100.0:
                 return None
             tr.update(d=base, end=base + PATCH_LEN[lvl], grip=PATCH_GRIP[lvl], kind=PATCH_KIND[var & 3])
         return tr
+
+    def _free(self, bases, before, after):
+        """Pierwsze z miejsc bez budowli i przekroju w [d - before, d + after]."""
+        for b in bases:
+            if not self._busy(b - before, b + after):
+                return b
+        return None
 
     def _busy(self, d0, d1):
         """Budowla albo strefa przekroju w [d0, d1] - tam łuk/plama się nie mieści."""
@@ -180,7 +191,8 @@ class TrapPlan:
 
     def traps(self, d0, d1):
         out = []
-        for k in range(max(int(math.floor(d0 / SEG_LEN)) - 2, 0), int(math.floor(d1 / SEG_LEN)) + 2):
+        # Korek (6) za podjazdem odcinka k leży do ~4,5 km dalej.
+        for k in range(max(int(math.floor(d0 / SEG_LEN)) - LOOKBACK, 0), int(math.floor(d1 / SEG_LEN)) + 2):
             tr = self.trap(k)
             if not tr:
                 continue

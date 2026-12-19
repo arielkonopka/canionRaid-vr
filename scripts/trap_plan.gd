@@ -61,6 +61,9 @@ const PATCH_GRIP := [0.85, 0.75, 0.6, 0.5]
 const PATCH_KIND := ["milled", "oil", "ruts", "gravel"]
 const WORKS_TAPER := [1.0, 0.8, 0.6, 0.45]
 const WINDSOCK_STEP := 300.0
+## traps(): tyle odcinków wstecz - korek (6) za szczytem podjazdu z odcinka k
+## leży do ~4,5 km dalej (podjazd do 3,6 km).
+const LOOKBACK := 4
 ## Zapas gust_zone [m] (traps() widzi pułapki do 400 m przed d).
 const GUST_REACH := 350.0
 ## Znak zapowiedzi pułapki ("" = bez znaku; 0 i 14: A-1 w prawo / A-2 w lewo).
@@ -153,6 +156,11 @@ func _make(k: int) -> Dictionary:
 	if not (t in HANDLED):
 		return {}
 	var base := (float(k) + (float(seg["trap_at"]) + 0.5) / 4.0) * SEG_LEN
+	# Łuk (0, 14) i plama (12): pierwsze wolne miejsce z czterech ćwiartek
+	# odcinka, od trap_at (zawsze to samo dla kodu).
+	var bases: Array[float] = []
+	for i in 4:
+		bases.append((float(k) + (float((int(seg["trap_at"]) + i) % 4) + 0.5) / 4.0) * SEG_LEN)
 	var tr := {"k": k, "trap": t, "level": lvl}
 	match t:
 		1:
@@ -163,13 +171,11 @@ func _make(k: int) -> Dictionary:
 			tr["drop_start"] = float(z["end"]) + float(DROP_GAP[lvl])
 			tr["glare"] = true
 		6:
-			var z := {}
-			# Tylko podjazd kończący się w odcinku k (przegląd PR #114: okno
-			# k-1..k+1 dawało dwa korki w jednym miejscu z sąsiednich odcinków).
-			for c in structures.zones(float(k) * SEG_LEN, float(k + 1) * SEG_LEN):
-				if int(c["structure"]) == 4 and float(c["end"]) >= float(k) * SEG_LEN \
-						and float(c["end"]) < float(k + 1) * SEG_LEN:
-					z = c
+			# Podjazd odcinka k (SegmentCode wymusza go pułapką 6, 2026-12-19;
+			# wcześniej tylko podjazd, który przypadkiem kończył się w k - 5%
+			# korków powstawało). Jeden na odcinek, więc bez dwóch korków
+			# w jednym miejscu (przegląd PR #114).
+			var z := _structure_in(k, 4)
 			if z.is_empty():
 				return {}
 			var q_end := float(z["end"]) + float(QUEUE_GAP[lvl])
@@ -222,7 +228,12 @@ func _make(k: int) -> Dictionary:
 				tr["late_arrow"] = lvl >= 1
 				tr["ghost_lines"] = lvl >= 2
 		0, 14:
-			if _busy(base - STRAIGHT_BEFORE, base + 500.0) or _plan_busy(base - STRAIGHT_BEFORE, base + 550.0):
+			base = NAN
+			for b in bases:
+				if not _busy(b - STRAIGHT_BEFORE, b + 500.0) and not _plan_busy(b - STRAIGHT_BEFORE, b + 550.0):
+					base = b
+					break
+			if is_nan(base):
 				return {}
 			# Łuk wcześniej niż prosta przed tym (+ długość łuku) - ten przepada.
 			for j in [1, 2]:
@@ -243,7 +254,12 @@ func _make(k: int) -> Dictionary:
 			if curve_shape(tr).is_empty():
 				return {}
 		12:
-			if _busy(base - 100.0, base + 200.0):
+			base = NAN
+			for b in bases:
+				if not _busy(b - 100.0, b + 200.0):
+					base = b
+					break
+			if is_nan(base):
 				return {}
 			# Plama tuż za łukiem pułapki z odcinka wcześniej - przepada.
 			var pc := _raw(k - 1) if k >= 1 else {}
@@ -286,7 +302,7 @@ func _plan_busy(d0: float, d1: float) -> bool:
 ## Pułapki, których zapowiedź albo treść wypada w [d0, d1).
 func traps(d0: float, d1: float) -> Array:
 	var out := []
-	for k in range(maxi(int(floor(d0 / SEG_LEN)) - 2, 0), int(floor(d1 / SEG_LEN)) + 2):
+	for k in range(maxi(int(floor(d0 / SEG_LEN)) - LOOKBACK, 0), int(floor(d1 / SEG_LEN)) + 2):
 		var tr := trap(k)
 		# Najdalszy punkt pułapki (przegląd PR #114: światła korka i skos
 		# zwężenia leżą za "d" / "end").

@@ -4,12 +4,17 @@ extends SceneTree
 ## geometrię, znaki i nawierzchnię w scenie.
 ##   godot --headless --xr-mode off -s res://tests/trap_drive_test.gd -- luk </dev/null
 ##   (z oknem i katalogiem: zrzuty)  ... -- luk /katalog
-## Rodzaje: luk (0, trasa 18), plama (12, trasa 74), zw_tunel (1),
-## roboty (13), drzewa (9), korek (6, za szczytem; autopilot przenika przez
-## auta - sprawdza obecność, miejsce i światła korka, nie hamowanie),
-## wiadukt_niski (7, trasa 109: 39,8 km, poziom 2),
-## most_waski (10, trasa 258, 41 km, poziom 1),
-## wiatr (11, trasa 159: estakada 54,2 km, poziom 2), luk140 (0 poziom 3,
+## Rodzaje: luk (0, trasa 18: 1,95 km), plama (12, trasa 74: 3,45 km),
+## zw_tunel (1, trasa 32: 12,3 km), roboty (13, trasa 78: 54,2 km),
+## drzewa (9, trasa 123: 44,6 km), korek (6, trasa 288: 11,6 km, za szczytem;
+## autopilot przenika przez auta - sprawdza obecność, miejsce i światła
+## korka, nie hamowanie),
+## wiadukt_niski (7, trasa 117: 48,2 km, poziom 2),
+## most_waski (10, trasa 258: 59,0 km, poziom 1),
+## wiatr (11, trasa 128: estakada 37,4 km, poziom 2). Trasy i miejsca od
+## gęstości pułapek 2026-12-19 (wcześniej zw_tunel 35, wiadukt 109, wiatr
+## 159 - tam pułapka tego rodzaju zniknęła albo zmieniła poziom).
+## luk140 (0 poziom 3,
 ## trasa 1203 od km 98, łuk w km 106,95: drugi przejazd ze spec - fizycznie
 ## 140 km/h przez łuk, auto ma wypaść albo się ślizgać; trasa startuje od
 ## START, bo poziom 3 jest za km 100), luk3 (ten sam łuk poziomu 3
@@ -18,8 +23,8 @@ extends SceneTree
 ## (km 100-105, 30 km/h), gdzie łuk pułapki już nie powstaje
 ## (TrapPlan._plan_busy); przypięte auto jedzie przez to miasto.
 
-const KINDS := {"luk": [18, 0], "plama": [74, 12], "zw_tunel": [35, 1], "roboty": [78, 13], "drzewa": [123, 9],
-		"korek": [288, 6], "wiadukt_niski": [109, 7], "most_waski": [258, 10], "wiatr": [159, 11],
+const KINDS := {"luk": [18, 0], "plama": [74, 12], "zw_tunel": [32, 1], "roboty": [78, 13], "drzewa": [123, 9],
+		"korek": [288, 6], "wiadukt_niski": [117, 7], "most_waski": [258, 10], "wiatr": [128, 11],
 		"luk140": [1203, 0], "luk3": [1203, 0]}
 const START := {"luk140": 98000.0, "luk3": 98000.0}
 
