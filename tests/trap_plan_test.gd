@@ -51,10 +51,19 @@ func _python_twin() -> void:
 			_fail("pułapka %d: %s, Python %s" % [i, tr, e])
 	if trs.size() > 1 and (absf(float(trs[1]["r_end"]) - 245.0) > 0.01 or int(trs[1]["dir"]) != -1):
 		_fail("łuk k 12: %s" % trs[1])
-	# 318 (było 319): wąski most (10) przepada, gdy skos wpada w strefę
-	# przekroju.
-	if tp.items(0.0, 150000.0).size() != 318:
-		_fail("elementów do 150 km: %d, Python 318" % tp.items(0.0, 150000.0).size())
+	# 329 (było 318): przejazdy kolejowe (8, etap 4b) w k 64 i 68 (znak, garb,
+	# słupki G-1, przejazd) i koszt przejazdu w budżecie (SegmentCode.COST_TRAP).
+	if tp.items(0.0, 150000.0).size() != 329:
+		_fail("elementów do 150 km: %d, Python 329" % tp.items(0.0, 150000.0).size())
+	# Przejazd k 64 (poziom 1, z pociągiem) jak w Pythonie; ograniczenie 70
+	# od 250 m przed torem, garb 10 cm na 16 m.
+	var xg := tp.crossing_at(77959.76)
+	if xg.is_empty() or int(xg["k"]) != 64 or int(xg["level"]) != 1 or absf(float(xg["d"]) - 77959.7576) > 0.01 \
+			or not bool(xg["train"]) or String(xg["gates"]) != "half":
+		_fail("przejazd k 64: %s, Python k 64 poz 1 77959.7576 z pociągiem" % xg)
+	elif tp.limit_at(77959.76 - 240.0) != 70.0 or tp.limit_at(77959.76 - 260.0) != INF \
+			or absf(TrapPlan.hump_y(tp.hump_at(77959.7576), 77959.7576) - 0.1) > 0.0001:
+		_fail("przejazd k 64: ograniczenie / garb")
 	# Znak wąskiego mostu k 51 przed skosem (184,9 m), nie przed pomostem;
 	# zapytanie o sam odcinek ze znakiem też go zwraca (traps: skos w "near").
 	var ns := tp.items(61000.0, 61100.0)
@@ -119,6 +128,24 @@ func _invariants(tp: TrapPlan, d1: float, label: String) -> void:
 					or absf(tp.bridge_w(float(tr["d"]) - tp_l * 0.75)
 					- (TrapPlan.WIDTH - (TrapPlan.WIDTH - 2.0 * float(tr["lane_w"])) * 0.15625)) > 0.001:
 				_fail("%s: znak A-12c nie przed skosem albo skos nie smoothstep (1/4: 0,15625) %s" % [label, tr])
+		if t == 8:
+			# Przejazd na 1+1 (pełny przekrój), znak A-9 / A-10 przed nim, garb
+			# odrywający auto tylko na poziomach 2-3 (decyzja 2026-12-18).
+			var zz := tp.sections.zone_at(float(tr["d"]))
+			if zz.is_empty() or int(zz["section"]) != 4 or float(tr["d"]) < float(zz["start"]) + float(zz["t_in"]) \
+					or float(tr["d"]) > float(zz["end"]) - float(zz["t_out"]):
+				_fail("%s: przejazd poza pełnym 1+1 %s" % [label, tr])
+			var sg_ok := false
+			for it in tp._items(tr):
+				if String(it["kind"]) in ["A-9", "A-10"] and float(it["d"]) <= float(tr["d"]) - TrapPlan.sign_dist(int(tr["level"])) + 0.01:
+					sg_ok = true
+			if not sg_ok:
+				_fail("%s: przejazd bez znaku %s" % [label, tr])
+			if int(tr["level"]) <= 1 and float(tr["hump"]) > 0.12:
+				_fail("%s: garb na poziomie %d %s" % [label, int(tr["level"]), tr])
+			for z in tp.structures.zones(float(tr["d"]) - 300.0, float(tr["d"]) + 300.0):
+				if float(z["end"]) > float(tr["d"]) - 300.0 and float(z["start"]) < float(tr["d"]) + 300.0:
+					_fail("%s: przejazd przy budowli %s" % [label, tr])
 		if t == 14:
 			if not lies.is_empty() and k - lies[lies.size() - 1] < SegmentCode.LIE_GAP:
 				_fail("%s: znak kłamie za często %d" % [label, k])

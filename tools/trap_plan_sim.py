@@ -21,7 +21,7 @@ from section_plan_sim import SectionPlan, WIDTH, taper_len
 SIGN_DIST = [300.0, 150.0, 60.0, None]
 SIGN_AT_3 = True
 SIGN_LATE = 60.0
-HANDLED = (0, 1, 6, 7, 9, 10, 11, 12, 13, 14)   # 4a; 8 - 4b; 2-5 - 4c (węzły)
+HANDLED = (0, 1, 6, 7, 8, 9, 10, 11, 12, 13, 14)   # 4a, 4b (8); 2-5 - 4c (węzły)
 
 # Parametry wg poziomu 0-3.
 CURVE_R = [450.0, 350.0, 280.0, 220.0]     # 0: łuk po prostej (zaciska się do 0,7 R)
@@ -49,6 +49,24 @@ PATCH_GRIP = [0.85, 0.75, 0.6, 0.5]        # 12: przyczepność względem suchej
 PATCH_KIND = ["milled", "oil", "ruts", "gravel"]
 WORKS_TAPER = [1.0, 0.8, 0.6, 0.45]        # 13: skos robót x tyle
 WINDSOCK_STEP = 300.0
+# 8: przejazd kolejowy na 1+1 (etap 4b) - jak TrapPlan.XING_*.
+XING_LIMIT = [50.0, 70.0, -1.0, -1.0]      # -1 = bez zmiany (90 strefy)
+XING_LIMIT_AT = 250.0
+XING_EDGE = 30.0
+XING_IN = 350.0
+XING_OUT = 200.0
+XING_FREE = 400.0
+XING_GAP = 1000.0
+XING_HUMP = [0.0, 0.10, 0.20, 0.30]
+XING_HUMP_LEN = [0.0, 16.0, 8.0, 8.0]
+XING_ANGLE = [90.0, 75.0, 60.0, 45.0]
+XING_GATES = ["full", "half", "", ""]
+XING_LIGHTS = [True, True, True, False]
+XING_WARN = [25.0, 18.0, 12.0, 0.0]
+XING_WHISTLE = 8.0
+XING_BUSH = [-1.0, -1.0, 40.0, 20.0]
+TRAIN_P = [50, 70, 85, 100]
+G1_AT = [150.0, 100.0, 50.0]
 
 
 def sign_d(level):
@@ -134,6 +152,30 @@ class TrapPlan:
             if z is None:
                 return None
             tr.update(d=z["start"], end=z["end"], gust=GUST[lvl])
+        elif t == 8:
+            z = None
+            k0 = k * SEG_LEN
+            for c in self.sec.zones(k0, k0 + SEG_LEN):
+                if c["section"] == 4 and c["end"] > k0 and c["start"] < k0 + SEG_LEN:
+                    z = c
+            if z is None:
+                return None
+            lo = z["start"] + z["t_in"] + XING_IN
+            hi = z["end"] - z["t_out"] - XING_OUT
+            if lo > hi:
+                return None
+            dx = min(max(base, lo), hi)
+            for c in self.st.zones(dx - XING_FREE, dx + XING_FREE):
+                if c["end"] > dx - XING_FREE and c["start"] < dx + XING_FREE:
+                    return None
+            pv = self.trap(k - 1) if k >= 1 else None
+            if pv and pv["trap"] == 8 and dx - pv["d"] < XING_GAP:
+                return None
+            tr.update(d=dx, limit=XING_LIMIT[lvl], hump=XING_HUMP[lvl], hump_len=XING_HUMP_LEN[lvl],
+                      angle=XING_ANGLE[lvl], skew=1 if var & 1 else -1, gates=XING_GATES[lvl],
+                      lights=XING_LIGHTS[lvl], warn=XING_WARN[lvl], whistle=XING_WHISTLE,
+                      bush=XING_BUSH[lvl], train=mix(0x7A1B0A8D, seg["code"]) % 100 < TRAIN_P[lvl],
+                      freight=bool(var & 2), train_dir=1 if var & 4 else -1)
         elif t in (9, 13):
             z = self.sec.zone(k)
             want = 4 if t == 9 else 6
@@ -188,6 +230,8 @@ class TrapPlan:
             far = max(tr.get("end", tr["d"]), tr.get("queue_start", 0.0), tr.get("drop_start", 0.0))
             # Najbliższy: skos wąskiego mostu (10) przed "d", znak przed skosem.
             near = tr["d"] - tr.get("taper", 0.0)
+            if tr["trap"] == 8:
+                far, near = tr["d"] + XING_EDGE, tr["d"] - XING_LIMIT_AT
             if far >= d0 - 400.0 and near - 400.0 < d1:
                 out.append(tr)
         return out
@@ -205,6 +249,7 @@ class TrapPlan:
         right = WIDTH / 2 + 1.0
         out = []
         sign = {0: "A-1" if tr.get("dir", 1) > 0 else "A-2", 1: "A-12", 6: "A-30", 7: "B-16",
+                8: "A-9" if tr.get("gates") else "A-10",
                 9: "", 10: "A-12c", 11: "A-19", 12: "A-15", 13: "", 14: "A-1" if tr.get("dir", 1) > 0 else "A-2"}[t]
         if t == 14:
             # Znak kłamie: zapowiedź jak na poziomie 0, tabliczka z prędkością za wysoką.
@@ -215,6 +260,13 @@ class TrapPlan:
             # Przed skosem zwężenia (1, 10), nie przed samym zwężeniem.
             at = tr["drop_start"] if t == 1 else (tr.get("queue_end", d) - tr.get("taper", 0.0))
             out.append(dict(d=at - sd, x=right, kind=sign))
+        if t == 8:
+            if tr["hump"] > 0.0:
+                out.append(dict(d=d - sd - 20.0, x=right, kind="A-11a"))
+            if lvl <= 2:
+                for i, g in enumerate(G1_AT):
+                    out.append(dict(d=d - g, x=right, kind="G-1" + "abc"[i]))
+            out.append(dict(d=d, x=0.0, kind="crossing"))
         if t == 7:
             out.append(dict(d=d, x=0.0, kind="clearance_bar"))   # belka z wysokością na pomoście
         if t == 0:
@@ -236,6 +288,30 @@ class TrapPlan:
                     out.append(dict(d=dd, x=x * (4.0 + tr["tree_off"]), kind="tree"))
                 dd += TREE_STEP
         return out
+
+    def crossing_at(self, d):
+        """Przejazd (8), na którego obszar wypada d, albo None."""
+        for tr in self.traps(d, d + 0.001):
+            if tr["trap"] == 8 and tr["d"] - XING_LIMIT_AT <= d < tr["d"] + XING_EDGE:
+                return tr
+        return None
+
+    def limit_at(self, d):
+        tr = self.crossing_at(d)
+        if tr is None or tr["limit"] <= 0.0:
+            return math.inf
+        return tr["limit"]
+
+    def hump_y(self, d):
+        """Wysokość garbu przejazdu [m] w d (kosinus na hump_len)."""
+        tr = self.crossing_at(d)
+        if tr is None or tr["hump"] <= 0.0:
+            return 0.0
+        a = tr["d"] - tr["hump_len"] * 0.5
+        if d < a or d > a + tr["hump_len"]:
+            return 0.0
+        u = (d - a) / tr["hump_len"]
+        return tr["hump"] * 0.5 * (1.0 - math.cos(2 * math.pi * u))
 
     def surface_at(self, d):
         """Plama (pułapka 12): {kind, grip} albo None."""
@@ -298,6 +374,16 @@ def check(tp, km):
         signs = [i for i in tp._items(tr) if i["kind"] == "A-12c"]
         if not signs or signs[0]["d"] >= tr["d"] - tr["taper"]:
             errors.append("znak A-12c nie przed skosem %s" % tr)
+    for tr in trs:
+        if tr["trap"] != 8:
+            continue
+        z = [c for c in tp.sec.zones(tr["d"], tr["d"]) if c["section"] == 4 and c["start"] < tr["d"] < c["end"]]
+        if not z:
+            errors.append("przejazd poza 1+1 %s" % tr)
+        if tr["level"] <= 1 and tr["hump"] > 0.12:
+            errors.append("garb odrywa na poziomie 0-1 %s" % tr)
+        if not [i for i in tp._items(tr) if i["kind"] in ("A-9", "A-10") and i["d"] < tr["d"] - 50.0]:
+            errors.append("przejazd bez znaku %s" % tr)
     lies = [tr["k"] for tr in trs if tr["trap"] == 14]
     for a, b in zip(lies, lies[1:]):
         if b - a < 33:
@@ -316,6 +402,8 @@ def main():
     print("ziarno %d, %.0f km: pułapek %d %s (co %.1f km)" % (seed, km, len(trs), dict(sorted(c.items())), km / max(len(trs), 1)))
     for tr in trs[:8]:
         print("  k %3d puł %2d poz %d na %.0f m" % (tr["k"], tr["trap"], tr["level"], tr["d"]))
+    for tr in [t for t in trs if t["trap"] == 8]:
+        print("  przejazd k %3d poz %d na %.1f m, pociąg %s" % (tr["k"], tr["level"], tr["d"], tr["train"]))
     ci = Counter(i["kind"] for i in tp.items(0.0, km * 1000.0))
     print("  elementy:", dict(sorted(ci.items())))
     print("TRAP_SIM: OK" if not errors else "TRAP_SIM: BŁĘDY %d\n  %s" % (len(errors), "\n  ".join(errors[:10])))

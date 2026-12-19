@@ -37,6 +37,8 @@ TRAP_SECTION = {8: 4, 13: 6, 9: 4}
 COST_STRUCT = {0: 0, 1: 1, 2: 2, 3: 1, 4: 0, 5: 1, 6: 1, 7: 2}
 COST_EVENT = {0: 0, 1: 1, 2: 1, 3: 1, 4: 1, 5: 2, 6: 2, 7: 0}
 COST_RAIN = 2
+# Pułapka z elementami sceny i botami w budżecie (decyzja 2026-12-18, 4b/4c).
+COST_TRAP = {8: 1}
 # Szansa [%] przekroju innego niż 2+2 w fazie (pułapka i tak go wymusza).
 SECTION_P = {BUILD: 35, PEAK: 50, FADE: 25, REST: 15}
 NARROW = (4, 7)
@@ -174,12 +176,17 @@ class SegmentCode:
         prev_cost = prev["cost"] if prev else 0
         # Budowla bez kosztu (podjazd) zostaje - jej wycięcie nic nie daje,
         # a zostawiało pas dla wolnych bez podjazdu (ziarno 5 z pogodą).
-        if cost(struct, event, d_mid) + prev_cost > COST_MAX and COST_STRUCT[struct] > 0:
+        t_cost = COST_TRAP.get(trap, 0)
+        if cost(struct, event, d_mid) + t_cost + prev_cost > COST_MAX and COST_STRUCT[struct] > 0:
             if trap in TRAP_STRUCT:
                 trap = 15
             struct = 0
-        if cost(struct, event, d_mid) + prev_cost > COST_MAX:
+        if cost(struct, event, d_mid) + t_cost + prev_cost > COST_MAX:
             event = 0
+        # Nadal ponad budżet (ulewa) - pułapka z kosztem przepada.
+        if cost(struct, event, d_mid) + t_cost + prev_cost > COST_MAX and t_cost > 0:
+            trap = 15
+            t_cost = 0
 
         if trap == 15:
             trap_level = 0
@@ -191,7 +198,7 @@ class SegmentCode:
                    variant=self.h(k, 12) % 8, trap=trap, trap_at=trap_at,
                    trap_level=trap_level, event=event, ev_level=ev_level,
                    accent=self.h(k, 13) % 8)
-        seg["cost"] = cost(struct, event, d_mid)
+        seg["cost"] = cost(struct, event, d_mid) + t_cost
         seg["code"] = pack(seg)
         return seg
 

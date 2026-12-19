@@ -80,6 +80,10 @@ const TRAP_SECTION := {8: 4, 13: 6, 9: 4}
 const COST_STRUCT := {0: 0, 1: 1, 2: 2, 3: 1, 4: 0, 5: 1, 6: 1, 7: 2}
 const COST_EVENT := {0: 0, 1: 1, 2: 1, 3: 1, 4: 1, 5: 2, 6: 2, 7: 0}
 const COST_RAIN := 2
+## Pułapka z elementami sceny i botami (decyzja użytkownika 2026-12-18, etap
+## 4b/4c): przejazd kolejowy (pociąg z kolizją, kolejka botów) w budżecie -
+## w tym samym odcinku nie trafi się do tego waśń ani ulewa.
+const COST_TRAP := {8: 1}
 ## Szansa [%] przekroju innego niż 2+2 w fazie (pułapka i tak go wymusza;
 ## etap 2, 2026-11-14: bez tego ~70% trasy miało inny przekrój).
 const SECTION_P := {"build": 35, "peak": 50, "fade": 25, "rest": 15}
@@ -246,12 +250,17 @@ func _make(k: int) -> Dictionary:
 	var prev_cost: int = int(prev["cost"]) if not prev.is_empty() else 0
 	# Budowla bez kosztu (podjazd) zostaje - jej wycięcie nic nie daje,
 	# a zostawiało pas dla wolnych bez podjazdu (ziarno 5 z pogodą).
-	if _cost(structure, event, d_mid) + prev_cost > COST_MAX and int(COST_STRUCT[structure]) > 0:
+	var t_cost := int(COST_TRAP.get(trap, 0))
+	if _cost(structure, event, d_mid) + t_cost + prev_cost > COST_MAX and int(COST_STRUCT[structure]) > 0:
 		if TRAP_STRUCT.has(trap):
 			trap = TRAP_NONE
 		structure = 0
-	if _cost(structure, event, d_mid) + prev_cost > COST_MAX:
+	if _cost(structure, event, d_mid) + t_cost + prev_cost > COST_MAX:
 		event = 0
+	# Nadal ponad budżet (ulewa) - pułapka z kosztem przepada.
+	if _cost(structure, event, d_mid) + t_cost + prev_cost > COST_MAX and t_cost > 0:
+		trap = TRAP_NONE
+		t_cost = 0
 
 	if trap == TRAP_NONE:
 		trap_level = 0
@@ -263,7 +272,7 @@ func _make(k: int) -> Dictionary:
 			"variant": _h(k, 12) % 8, "trap": trap, "trap_at": trap_at,
 			"trap_level": trap_level, "event": event, "ev_level": ev_level,
 			"accent": _h(k, 13) % 8}
-	s["cost"] = _cost(structure, event, d_mid)
+	s["cost"] = _cost(structure, event, d_mid) + t_cost
 	s["code"] = pack(s)
 	return s
 

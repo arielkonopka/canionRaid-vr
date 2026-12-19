@@ -52,8 +52,10 @@ func _python_twin() -> void:
 	var g := sp.ground_at(32800.0)
 	if not bool(g["water"]) or absf(float(g["y"]) - 70.4) > 0.01:
 		_fail("rzeka pod mostem na 32,8 km: %s" % g)
-	if sp.piers(0.0, 100000.0).size() != 125:
-		_fail("filarów do 100 km: %d, Python 125" % sp.piers(0.0, 100000.0).size())
+	# 136 (było 125): koszt przejazdu kolejowego w budżecie (SegmentCode.COST_TRAP,
+	# etap 4b) - w k 69 przepada tunel, w k 70 zostaje estakada.
+	if sp.piers(0.0, 100000.0).size() != 136:
+		_fail("filarów do 100 km: %d, Python 136" % sp.piers(0.0, 100000.0).size())
 
 
 func _invariants(sp: StructurePlan, d1: float, label: String) -> void:
