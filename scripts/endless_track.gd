@@ -53,6 +53,9 @@ var rng := RandomNumberGenerator.new()
 ## Testy sceny gry: stałe ziarno trasy bez Bench (ustawiane przed wczytaniem
 ## main.tscn; w grze 0 = losowo).
 static var test_seed := 0
+## Testy sceny: start trasy Autostrada od tego dystansu (start_dist), np.
+## pułapka poziomu 3 dopiero za km 100 (trap_drive_test -- luk140).
+static var test_start_dist := 0.0
 var _chunks: Array[StuntTrack] = []
 var _sections := 0                 # ile sekcji wygenerowano
 var _current := 0                  # indeks kawałka z autem w _chunks
@@ -61,6 +64,8 @@ var _checkpoints: Array[float] = []    # dystans bram punktów kontrolnych
 
 func _ready() -> void:
 	rng.seed = seed_value if seed_value != 0 else (test_seed if test_seed != 0 else int(Time.get_ticks_usec()))
+	if test_start_dist > 0.0 and start_dist <= 0.0:
+		start_dist = test_start_dist
 	if autostrada:
 		var sv := rng.randi()
 		plan_seed = sv
@@ -81,6 +86,7 @@ func _ready() -> void:
 		sections.structures = structures       # pas dla wolnych na podjazdach
 		traps = TrapPlan.new(segcode, structures, sections)
 		_hgen.traps = traps
+		sections.traps = traps                 # wąski most (10) w lanes_at
 	for i in range(1 + AHEAD):
 		_add_section()
 
@@ -240,6 +246,15 @@ func _chunk_for(dist: float) -> StuntTrack:
 	return _chunks[_chunk_index(dist)]
 
 
+## Rękawy wiatrowe (pułapka 11) wokół dystansu d wychylone wg porywu w t.
+func windsocks_step(d: float, t: float) -> void:
+	if _chunks.is_empty():
+		return
+	var i := _chunk_index(d)
+	for j in range(maxi(i - 1, 0), mini(i + 2, _chunks.size())):
+		_chunks[j].windsocks_step(t)
+
+
 ## Przejechanie pachołków / słupków przekroju (StuntTrack.knock_items).
 func knock_items(d: float, x: float, half_w: float, speed: float, side: float) -> int:
 	if _chunks.is_empty():
@@ -396,16 +411,28 @@ func sample_at(dist: float, within := 2.0) -> Dictionary:
 	return {}
 
 
-## Próbki wszystkich wczytanych kawałków (dla autopilota w testach).
+## Próbki wszystkich wczytanych kawałków (okno BotDriver, autopilot testów).
+## Na styku kawałków jedna próbka: kawałek kończy się próbką w punkcie styku
+## (StuntTrack.sample_segments), a następny zaczyna w tym samym miejscu.
+## Dwie próbki o tym samym dist i pozycji zatrzymywały szukanie najbliższej
+## próbki w BotDriver (krok tylko do ściśle bliższej) - bot "stał" na styku
+## ~30 m (aż do bd > 900), z kursem i krzywizną z próbki styku; łuk pułapki
+## zaczynający się na styku: ~1,2 m na zewnątrz pasa (trap_drive_test -- luk).
+## Zostaje pierwsza próbka nowego kawałka (meta, nawierzchnia, limit).
 func samples_from(dist: float, length: float, stride := 1) -> Array:
 	var out := []
 	for c in _chunks:
 		var r := c.dist_range()
 		if r.y < dist or r.x > dist + length:
 			continue
+		var part: Array = c.samples_from(dist, length, stride)
+		if part.is_empty():
+			continue
+		if not out.is_empty() and absf(float(part[0]["dist"]) - float(out[-1]["dist"])) < 1e-3:
+			out.pop_back()
 		if c.position == Vector3.ZERO:
-			out.append_array(c.samples_from(dist, length, stride))
+			out.append_array(part)
 		else:
-			for smp in c.samples_from(dist, length, stride):
+			for smp in part:
 				out.append(_g(c, smp))
 	return out

@@ -86,6 +86,9 @@ func _test_wreck_blame() -> void:
 	sk.end_attack(3, false, 0.5, 140.0, 60.0)
 	var o: Array = sk.close_chase(3, "wreck", 61.5, 140.0)
 	_check(o.size() == 1 and o[0]["kind"] == "outmaneuver", "wybuch tuż po uniku = WMANEWROWANY")
+	sk.open_chase(4, "reinforce", 70.0)
+	var t: Array = sk.close_chase(4, "trap", 100.0, 140.0)
+	_check(t.size() == 1 and t[0]["kind"] == "wreck", "rozbity w pułapce na oczach gracza = ROZBITY (bez kontaktu)")
 
 
 func _test_combo() -> void:

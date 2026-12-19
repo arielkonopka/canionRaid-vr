@@ -4,7 +4,7 @@ Dokument przekazania dla agenta, który nie pamięta wcześniejszych sesji.
 Ma wystarczyć, żeby od razu kontynuować pracę. Zasady utrzymywania
 dokumentu są w `CLAUDE.md`.
 
-Ostatnia aktualizacja: 2026-12-18 (etap 4a krok 2: pułapki 1, 9, 13; scalenie skrzynki chmury)
+Ostatnia aktualizacja: 2026-12-19 (etap 4a krok 3: pułapki 6, 7, 10, 11, przegląd PR #116; etap 4a zamknięty)
 
 ---
 
@@ -898,6 +898,52 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   punkty mocowania kół wchodzą pod `WorldBoundaryShape3D` i sfera koła
   startuje wewnątrz kształtu. Nieszkodliwe, bo dźwig i tak podnosi auto.
   Do naprawy, jeśli kiedyś będzie jazda po ziemi.
+- **Bot stojący przed przeszkodą kołysze się w przód i w tył** →
+  automatyczna skrzynia przy hamulcu > 0,5 na postoju przez 0,35 s
+  wrzuca R, a na R hamulec działa jak gaz. Bot, który ma stać, trzyma
+  hamulec tylko w ruchu, a na postoju ręczny (`BotDriver._update_low`,
+  `_low_hb`). Przy budowaniu kolejnych postojów botów robić tak samo.
+- **Boty na szynie przejeżdżają przez stojące auta** →
+  `BotDriver._update_rail` nie hamuje przed autami i nie ma kolizji.
+  Każda pułapka z postojem musi sama ustawiać kolejkę dla aut na szynie
+  (korek: `_jam_join`, wiadukt: miejsca w kolejce `_low_stop_d`).
+- **Bot "zamarza" na początku łuku i wyjeżdża ~1 m na zewnątrz** →
+  `EndlessTrack.samples_from` sklejało kawałki ze zdublowaną próbką na
+  styku, a szukanie najbliższej próbki w `BotDriver` idzie tylko do
+  ściśle bliższej - stawało na duplikacie. Duplikat usuwany (zostaje
+  pierwsza próbka nowego kawałka, z meta).
+- **Budynki dużego miasta stoją na jezdni (auto wbija się w
+  `HwyBuildingsCollision`)** → `HighwayScenery._box_xf` kładło front
+  budynku w poprzek drogi (stary błąd, widoczny dopiero w dużym mieście
+  na km 100-105). Poprawione; `highway_gen_test` mierzy teraz zasięg
+  w poprzek z obu osi poziomych. Zostało: budynki liczone z szerokości
+  na początku kawałka (`edges_for(samples[0].width)`), poszerzenie dalej
+  w tym samym kawałku w mieście mogłoby je przybliżyć.
+- **Testy z botami raz przechodzą, raz nie (waśń gangów w pomiarze)** →
+  `FeudDirector.rng` nie był ziarnowany; teraz w
+  `xr_main._reset_bot_pattern` od numeru odcinka jak `_bot_rng`.
+  `trap_drive_test` (luk, luk3) wyjmuje bota pomiarowego z waśni.
+  Ziarno nie daje pełnej powtarzalności (3-17 waśni na przebieg - zależą
+  od chwil wyprzedzeń), więc testy z botami nadal trzeba czytać ze
+  świadomością waśni. `section_drive_test`: bot, który był wściekły albo
+  wstrzymany, ma do 6 s (`RETURN_S`) na powrót z zamkniętego pasa
+  (`end_feud` zeruje szał od razu, a spokojny bot zjeżdża ~3 s) - próbki
+  wypisywane osobno ("powrót po szale/waśni").
+- **`section_drive_test -- roboty`: "pachołki w kawałku ze strefą (24)"** →
+  test liczył tylko kawałek pod `p + 100`, a strefa bywa w dwóch
+  kawałkach (podział na granicach pułapek). Liczy teraz wszystkie
+  kawałki pokrywające strefę (81).
+- **"Identifier SegmentCode not declared" (i podobne `class_name`)
+  w świeżym worktree** → brak `.godot/` (cache klas). Najpierw
+  `godot --headless --import --xr-mode off </dev/null`.
+- **Scalanie gałęzi z worktree daje konflikty w nietkniętych plikach
+  (HANDOVER.md)** → worktree odgałęzione od `main` po squash-merge,
+  a gałąź robocza ma te same zmiany w innych commitach. Przenosić
+  commity przez `git cherry-pick 8271d5d..gałąź`, nie `git merge`.
+  Konflikty w `trap_drive_test.gd` (każda pułapka dopisuje się w tych
+  samych miejscach) rozwiązywać sumą obu stron; potem sprawdzić
+  zdublowane `var` (objaw: "Variable "calm_n" has the same name as a
+  previously declared variable", każdy przypadek kończy się w 0 s).
 
 ## 4. Struktura plików
 
@@ -1683,28 +1729,81 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   `_build_section_items` (A-1/A-2 z tabliczką "tablet_N", A-15, A-12c,
   A-19, A-30), tablice U-3 (`_chevron_board`), rękaw wiatrowy
   (`_windsock`, nieruchomy). Znak ma meta "sign" i "d" (testy).
-  Krok 2 (2026-12-18, w toku): **1 zwężenie za tunelem** -
+  Krok 2 (2026-12-18): **1 zwężenie za tunelem** -
   `SectionPlan._make` dla trap 1 i strefy 7 zaczyna skos `DROP_GAP`
   za wylotem tunelu (dane wprost z kodu odcinka: TrapPlan czyta strefy
   z SectionPlan, odwrotne wywołanie = rekurencja), znak A-12 z TrapPlan
-  zamiast WARN; **13 roboty trudniejsze** - skos x`WORKS_TAPER`,
+  zamiast WARN; olśnienie na wylocie (`tonemap_exposure` x2,4 -> x1
+  w 1,6 s); **13 roboty trudniejsze** - skos x`WORKS_TAPER`,
   `late_arrow` (tablica na skosie, poziom >= 1), `ghost_lines` (stare
   białe linie na skosie, poziom >= 2, `road_color` r 0,3);
   **9 aleja drzew** - `StuntTrack._tree_alley` (MultiMesh liściastych,
   pnie z kolizją "rock"), tylko po prawej (z lewej w 1+1 bariera
-  betonowa), bez barierki po prawej w alei. Poprawki z przeglądu PR #114:
-  pułapka 6 bierze tylko podjazd kończący się w odcinku k (k 26 na
-  ziarnie 777 znikła - do 150 km 319 elementów, nie 321), `traps()`
-  liczy zasięg od najdalszego punktu (`queue_start`, `drop_start`).
+  betonowa), bez barierki po prawej w alei. Pułapka 6 bierze tylko
+  podjazd kończący się w odcinku k; `traps()` liczy zasięg od
+  najdalszego punktu (`queue_start`, `drop_start`, skos mostu).
+  Krok 3 (2026-12-19, każda pułapka w osobnej gałęzi z przeglądem):
+  **6 korek za szczytem** - `SegmentEvents._trap_jams` stawia korek
+  (queue_end..queue_start) poza wzrokiem, 2,6 km przed tyłem: do 12 aut
+  na wszystkich pasach (liczba pasów w miejscu każdego auta), zamrożone
+  na wysokości szyny 0,62 m do 150 m od gracza, potem pełzanie 15 km/h.
+  Tył i dołączające spokojne auta ruchu migają awaryjnymi
+  (`StuntCar.set_hazard`, wspólna statyczna siatka) **tylko gdy
+  `tr.hazards`** (poziom 3 bez). Na szynie boty nie widzą aut, dlatego
+  spokojne auta za korkiem dołączają do niego (`_jam_join`), zamiast
+  przez nie przejeżdżać. **7 niski wiadukt** - prześwit z
+  `TrapPlan.CLEAR` wg poziomu (4,6/4,4/4,2/4,0 m; `StructurePlan`
+  i Python `CLEAR_TRAP`), znak B-16 z liczbą, belka z wysokością na
+  czole (jedna siatka pasów). Pułapka na **wysokie auta botów**
+  (decyzja użytkownika): `StuntCar.set_cargo` - skrzynia z kolizją
+  4,1-4,7 m na 40% furgonów, do 4 km przed niskim wiaduktem 15% aut
+  (hash miejsca). Furgon z `CarStyles` ma tylko 1,98 m, więc bez
+  skrzyni nic by nie uderzyło. Spokojny wysoki bot zwalnia i staje na
+  poboczu w kolejce (40 m + 15 m na miejsce, 6 miejsc, też na szynie);
+  **na postoju ręczny, nie hamulec** (patrz pułapka niżej). Furiat
+  jedzie dalej i się rozbija (`close_chase "trap"` płaci jak "wreck").
+  Wysoki na szynie przy belce: poza wzrokiem znika, w zasięgu wybucha.
+  Wysoki czekający w kolejce (`BotDriver.low_waiting()`, do
+  `LOW_SHOULDER` przed miejscem) nie zaczyna waśni gangów i nie jest
+  celem `on_overtake` / `on_near` (`xr_main._feud_scan`) - wściekły bot
+  porzucał miejsce, a wściekły za nim (bez `_find_lead`) wjeżdżał
+  w stojących. Zderzenie i sojusz przeciw graczowi działają dalej.
+  **10 wąski most** - `TrapPlan.bridge_w(d)` (skos L = W·S, 163-228 m,
+  smoothstep, pamięć mostów na odcinek k bez alokacji), najpierw znikają
+  pobocza, potem zwężają się pasy (`HighwayGenerator.lane_center`,
+  `road.gdshader`), balustrada z kolizją 0,15 m od krawędzi pasa.
+  Auto pod prąd, ekstremista, `_safe_pose` na osiach zwężonych pasów.
+  Znak A-12c przed początkiem skosu. Pułapka przepada, gdy skos wpada w
+  strefę przekroju. **11 boczny wiatr** - jawna siła
+  F = ½·1,225·0,9·A_bok·w·|w| (A_bok z pudeł kolizji, sedan 4,16 m²)
+  w środku boku, z `TrapPlan.gust_in` / `gust_zone`. Działa na gracza
+  (`xr_main._player_wind` co krok) i boty z fizyką; na szynie bez
+  siły. Rękawy wychylają się wg porywu. Uwaga: środek parcia bocznego
+  jest 0,18 m ZA środkiem masy (kabina w pudłach kolizji cofnięta), więc
+  auto skręca nosem pod wiatr - w większości aut jest odwrotnie;
+  do decyzji użytkownika (sekcja 9). **Przegląd PR #116**:
+  `TrapPlan.curve_shape` (wejście, r, przejściówka r -> r_end, wyjście);
+  łuk, który się nie mieści, nie jest pułapką - generator wywołuje
+  `TrapPlan.drop(k)` na początku prostej, przed kawałkiem ze znakiem
+  (żadnego znaku bez łuku). Krzywizna toru dla bota liczona w poziomie
+  (na grzbietach były impulsy); `head_err` w poziomie, a powyżej 8 m/s
+  spokojny i wściekły bot sterują wg kierunku jazdy, nie osi nadwozia
+  (w łuku nadwozie patrzy ~1° do środka i człon kursu walczył ze
+  skrętem). Piktogramy A-12c / A-19. Plama
+  `patch_<rodzaj><poziom>`: wygląd z rodzaju, grip z poziomu.
   `trap_drive_test`: luk (trasa 18), plama (74), zw_tunel (35),
-  roboty (78), drzewa (123). Poziom 3 zawsze ze znakiem 60 m
-  (`SIGN_AT_3 = true`, decyzja użytkownika 2026-11-17).
-  Jeszcze nie: 6 (korek), 10 (most bez pobocza), 7 (niski wiadukt -
-  decyzja: pułapka na wysokie auta botów), 11 (wiatr - decyzja: jawna
-  siła z podmuchami, `TrapPlan.gust`), B-16 / belka / światła awaryjne
-  z `items`, uwagi z przeglądu PR #116 (inbox `pr116-scalony`: znak bez
-  łuku, piktogramy A-12c / A-19, kolor plamy wg `kind`, przejściówka
-  r -> r_end), drugi przejazd 140 km/h przez łuk poziomu 3.
+  roboty (78), drzewa (123), korek (288), wiadukt_niski (109),
+  most_waski (258), wiatr (159), luk140 i luk3 (trasa 1203 od km 98,
+  `EndlessTrack.test_start_dist`; luk140 = fizycznie 140 km/h przez łuk
+  poziomu 3 - auto wypada albo się ślizga). Łuk pułapki 0/14 nie
+  powstaje w mieście (`_plan_busy` + `cities_between`: duże miasto 5 km
+  bez zmiany ograniczenia mieściło cały łuk przy 30 km/h - to nie
+  pułapka). Plama nie dostaje ogólnego znaku A-15 30 m przed sobą (jest
+  znak z TrapPlan wg poziomu; drugi psuł drabinkę ostrzeżeń); HUD
+  tak samo. Poziom 3 zawsze ze znakiem
+  60 m (`SIGN_AT_3 = true`, decyzja użytkownika 2026-11-17).
+  Zostały: 8 przejazd kolejowy (4b) i 2-5 węzły (4c) - czekają na
+  zlecenie chmury (outbox `2026-12-18-etap4bc-rozpoznanie.md`).
 - **Budowle (etap 3 urozmaiceń, od 2026-11-14; inbox etap3-budowle)
   - W TOKU, 3a most, 3b tunel, 3c wiadukt kolejowy zrobione**: `StructurePlan` (chmura) w
   `EndlessTrack._ready` (`track.structures`, `STRUCT_SLOPES` false -
@@ -2674,6 +2773,23 @@ nie - komfort VR i wydajność na Queście ocenia użytkownik.
   bywa na 45-56 km - przebieg trwa 11-13 min; zewnętrzny `timeout 400`
   ucina go bez żadnego wyniku (objaw: pusta linia po "== roboty").
 
+- **Etap 4a, krok 3 (2026-12-19)**: pułapki 6 (korek), 7 (niski
+  wiadukt), 10 (wąski most), 11 (boczny wiatr) i przegląd PR #116 -
+  każda w osobnym worktree (workflow), przegląd, poprawki, niezależna
+  weryfikacja; przeniesione `cherry-pick` (sekcja 3). Pełny przebieg
+  wykrył i naprawiono: zdublowaną zmienną po scaleniu testu, bliźniaka
+  Pythona bez pułapki 13 (`section_plan_test` 341 -> 340), budynki
+  dużego miasta na jezdni (stary błąd `_box_xf`), łuk pułapki w mieście,
+  drugi znak A-15 przed plamą, bota stającego na styku kawałków i kurs
+  bota z osi nadwozia, niepowtarzalne waśnie (ziarno od odcinka),
+  wysoki bot w kolejce porzucający miejsce przez waśń, licznik pachołków
+  w `section_drive_test -- roboty`. Testy na końcu (2026-12-19):
+  `./quest.sh test` OK; `trap_drive_test` wszystkie 11 OK;
+  `structure_drive_test` 7 OK; `section_drive_test` domyślny, zwezenie,
+  roboty, jedna, dwa, trzy OK; `segment_event_test`, `oncoming_play`,
+  `feud_play`, `extremist_play`, `horn_control` OK; `drive_test` 95 x
+  soft/sport/stiff x auto/manual 24,00-24,17 (bez zmian).
+
 ## 8. Kolejka zadań
 
 Kolejność to kolejność próśb użytkownika; zapytaj, od czego zacząć.
@@ -2683,6 +2799,27 @@ Kolejność to kolejność próśb użytkownika; zapytaj, od czego zacząć.
 (sekcja 9). Zgłoszenia z gogli do zbadania przy następnym podłączeniu:
 czarne kostki w tunelu, błyski na horyzoncie (logcat, zrzut z gogli;
 teren na stałej siatce 50 m może je usunąć - sprawdzić i wpisać).
+**Prośba użytkownika 2026-12-18: dokończyć pułapki** ("przeszkadzajki
+wzorowane na najgorszych rozwiązaniach infrastruktury drogowej"). Etap 4a
+zrobiony (2026-12-19, sekcja 5 "Pułapki"). 4b (8 przejazd kolejowy) i 4c
+(2-5 węzły): **decyzje użytkownika przyszły** (inbox
+`2026-12-18-etap4bc-decyzje.md`, przyjęte 2026-12-19): kolejność 4b krok
+1-3, 4c1 (przekrój 5 bez pułapek), 4c2 (4 i 3), 5, na końcu 2; węzeł =
+jezdnia zbiorcza w poszerzonej wstędze; `TRAP_SECTION` {2..5: 5};
+pociąg 50/70/85/100% wg poziomu; garb odrywający tylko na poziomach 2-3;
+nowe: odsłonięty koniec bariery, zalewany przepust (wariant 12 +
+WeatherPlan), wysepka na szybkiej 1+1 (wariant 9) - po 4c. Najpierw
+jednak zlecenia niżej (zła jezdnia, wsteczny, dłonie).
+Drobiazgi po przeglądach 4a (nieblokujące): korek - test tylko drukuje
+liczbę aut rozładowanych za zatorem (0 na trasie 288), nie sprawdza;
+czas pełzania i liczba aut przy `EVENT_BOT_CAP` do oceny w goglach;
+wiadukt - skrzynia nie zmienia środka masy furgonu, statyczna
+`_low_queue` nie jest czyszczona przy restarcie; wiatr - `_wind_d`
+nie jest ustawiane przy respawnie (do 0,2 s stary poryw), margines
+testu znoszenia mały (8,1 cm przy progu 5 cm); bot - `head_err`
+w `bot_driver.gd` liczony 3D `signed_angle_to` (krzywizna już w
+poziomie); nieaktualny komentarz "liniowa na skosach" w
+`highway_generator.gd` (most: smoothstep).
 **Nowe zlecenia z chmury (2026-11-17 - 2026-12-01, przyjęte 2026-12-18,
 jeszcze nie zrobione)**: inbox `zla-jezdnia-decyzja` (bariera między
 jezdniami znika na jakiś czas, gdy gracz jest na złej jezdni; dystans nie
@@ -3040,6 +3177,17 @@ Propozycje (do uzgodnienia):
   `nearest_sample`. Zmierzyć na sprzęcie.
 
 ## 9. Otwarte pytania do użytkownika
+
+- (2026-12-19) Niski wiadukt: wysokie boty czekające w kolejce przed
+  belką są odporne na wszczęcie waśni gangów (decyzja agenta, żeby nie
+  porzucały miejsca i nie było karamboli w kolejce). Zostawić?
+
+- (2026-12-19) Boczny wiatr: środek parcia bocznego auta jest 0,18 m za
+  środkiem masy (z pudeł kolizji), więc w porywie auto skręca nosem pod
+  wiatr i ląduje trochę po nawietrznej. W większości prawdziwych aut jest
+  odwrotnie. Zostawić, czy przesunąć środek parcia (fizyka - decyzja
+  użytkownika)? Do oceny w goglach na estakadzie z rękawami.
+
 
 - (2026-11-16, do chmury: `docs/agent/outbox/2026-11-16-etap4-pulapki-rozpoznanie.md`)
   Etap 4 pułapki - rozpoznanie i prośba o zlecenie (zakres, poziomy,

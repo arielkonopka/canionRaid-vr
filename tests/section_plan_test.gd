@@ -45,8 +45,9 @@ func _python_twin() -> void:
 				or absf(float(z["start"]) - float(e[2])) > 0.01 or absf(float(z["end"]) - float(e[3])) > 0.01:
 			_fail("strefa %d: %s, Python %s" % [i, z, e])
 	var n := sp.items(0.0, 100000.0).size()
-	if n != 341:
-		_fail("elementów do 100 km: %d, Python 341" % n)
+	# 340 od etapu 4a krok 2: pułapka 13 skraca skos robót (mniej pachołków).
+	if n != 340:
+		_fail("elementów do 100 km: %d, Python 340" % n)
 	var l := sp.lanes_at(44000.0)
 	if not (_same(l["fwd"], [1.75]) and _same(l["onc"], [-1.75]) and is_equal_approx(float(l["width"]), 8.0)
 			and bool(l["single"]) and bool(l["other_closed"])):

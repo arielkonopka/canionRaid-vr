@@ -16,7 +16,7 @@ extends RefCounted
 ## lusterkiem), korek to okno gęstości w TrafficZone.
 ##
 ## Scena (xr_main) udostępnia: _spawn_bot, _spawn_oncoming, _bots,
-## _oncoming, _drv, _can_vanish, feud, _bot_gang, _gang_paint, hwy_lane_off,
+## _oncoming, _drv, _can_vanish, feud, _bot_gang, _gang_paint, hwy_lane_bridge,
 ## _traffic, _score_pay, score, race_time, camera, car.
 
 const HIDE_DIST := 2100.0             # > TrafficZone.FAR_VIEW_DIST
@@ -46,6 +46,29 @@ var _feud_ev: Array = []
 ## Boty zepchnięte na prawy pas przed kierowcą pod prąd: bot -> dawny pas.
 var _yielded := {}
 var _horn_t := 0.0
+
+## Korek za szczytem (pułapka 6, TrapPlan): stoi od queue_end w stronę
+## queue_start na wszystkich pasach naszej jezdni, postawiony poza wzrokiem
+## (> FAR_VIEW_DIST przed graczem), zanim gracz zobaczy cokolwiek zza
+## szczytu. Zamrożony (bez kosztu fizyki), dopóki gracz nie podjedzie na
+## JAM_WAKE; potem pełzanie JAM_CRAWL, a za queue_start (zator) rusza
+## z limitem - korek rozładowuje się od czoła. Tył miga awaryjnymi
+## (tr.hazards), tak jak auta, które do korka dojeżdżają.
+const JAM_LOOK := 2600.0              # [m] tył korka tyle przed graczem - stawiamy
+const JAM_GAP := 9.0                  # [m] między autami na pasie (stoją)
+const JAM_CARS := 12
+const JAM_WAKE := 150.0               # [m] gracz tak blisko tyłu - korek ożywa
+const JAM_CRAWL := 15.0               # [km/h] pełzanie w korku
+const JAM_JOIN := 250.0               # [m] spokojne auto tak blisko tyłu dołącza
+## k pułapki -> wynik (jak `done`).
+var trap_done := {}
+## Auta korka: {"b", "tr", "hazard"} (tablica - przegląd od końca
+## z remove_at, bez kopii kluczy co krok).
+var _jam: Array = []
+## k pułapki -> najmniejszy dist auta korka (tył) / plan pułapki; trwałe
+## słowniki - co krok tylko nadpisywane (bez alokacji).
+var _jam_rear := {}
+var _jam_tr := {}
 
 
 func _init(p_code: SegmentCode, p_main, seed_v := 1) -> void:
@@ -100,7 +123,9 @@ func step(delta: float) -> void:
 			if r != "":
 				done[kk] = r
 				print("ZDARZENIE k %d %s: %s" % [kk, SegmentCode.EVENTS[ev], r])
+	_trap_jams(p)
 	_update_active(delta)
+	_update_jams(p)
 
 
 ## Czy już pora postawić zdarzenie (gracz w p, odcinek od `start`).
@@ -171,7 +196,7 @@ func _hidden_ahead(p: float, lane: int) -> float:
 	if main.track.is_gap_at(d) or d > main.track.total_length() - 30.0:
 		return -1.0
 	var xf: Transform3D = main.track.transform_at_distance(d)
-	if not main._can_vanish(xf.origin + xf.basis.x * main.hwy_lane_off(lane)):
+	if not main._can_vanish(xf.origin + xf.basis.x * main.hwy_lane_bridge(lane, d)):
 		return -1.0
 	return d
 
@@ -208,7 +233,7 @@ func _wrong_way(p: float, _lvl: int) -> String:
 		return ""
 	var o: OncomingCar = main._oncoming[-1]
 	o.wrong_way = true
-	o.car.global_transform = main._wrong_way_pose(main.track.transform_at_distance(d), o.car.wheel_radius)
+	o.car.global_transform = main._wrong_way_pose(main.track.transform_at_distance(d), o.car.wheel_radius, NAN, d)
 	return "ok (pod prąd %.0f m przed graczem, %.0f km/h)" % [d - p, v]
 
 
@@ -237,7 +262,7 @@ func _chase(p: float, lvl: int) -> String:
 	for i in range(1 + lvl):
 		var d := p - rng.randf_range(350.0, 500.0) - i * 40.0
 		var xf: Transform3D = main.track.transform_at_distance(d)
-		if not main._can_vanish(xf.origin + xf.basis.x * main.hwy_lane_off(1)):
+		if not main._can_vanish(xf.origin + xf.basis.x * main.hwy_lane_bridge(1, d)):
 			continue
 		var b := _bot(d, 1, 1.2, "chase")
 		if b == null:
@@ -314,7 +339,7 @@ func _update_active(delta: float) -> void:
 		if drv.event == "":
 			continue
 		var gap: float = drv.dist - p
-		if drv.hold and gap < AMBUSH_TRIGGER:
+		if drv.hold and drv.event == "ambush" and gap < AMBUSH_TRIGGER:
 			drv.hold = false
 			b.freeze = false
 			drv.enrage("ambush")
@@ -356,3 +381,182 @@ func _update_active(delta: float) -> void:
 			if o.min_gap < INF and o.min_gap > 0.05:
 				var pts := ExtremistBrain.pass_points(o.min_gap)
 				main._score_pay(main.score.award_free("wrongway_pass", pts, main.race_time, "MINĄŁEŚ KIEROWCĘ POD PRĄD"))
+
+
+## Pułapki 6 przed graczem: korek stawiany JAM_LOOK m przed tyłem.
+func _trap_jams(p: float) -> void:
+	var traps: TrapPlan = main.track.get("traps")
+	if traps == null:
+		return
+	for tr in traps.traps(p, p + JAM_LOOK):
+		if int(tr["trap"]) != 6:
+			continue
+		var qe := float(tr["queue_end"])
+		# Odcinek od nowa (_restart_section zabiera boty) przed korkiem -
+		# korek stawiany jeszcze raz (pułapka jest zawsze).
+		if trap_done.has(int(tr["k"])) and String(trap_done[int(tr["k"])]).begins_with("ok") \
+				and p < qe - JAM_WAKE and not _jam_alive(int(tr["k"])):
+			trap_done.erase(int(tr["k"]))
+		if trap_done.has(int(tr["k"])):
+			continue
+		if p > qe - JAM_WAKE:
+			trap_done[int(tr["k"])] = "przepadło: gracz za blisko"
+			continue
+		if qe - p > JAM_LOOK:
+			continue
+		var r := _trap_jam(tr)
+		if r != "":
+			trap_done[int(tr["k"])] = r
+			print("PUŁAPKA k %d korek za szczytem: %s" % [int(tr["k"]), r])
+
+
+## Postawienie korka; "" = jeszcze nie (miejsce widać albo trasy brak).
+func _trap_jam(tr: Dictionary) -> String:
+	var qe := float(tr["queue_end"])
+	var qs := float(tr["queue_start"])
+	if main.track.is_gap_at(qs) or qs > main.track.total_length() - 30.0:
+		return ""
+	var n_l := _jam_lanes(qe)
+	var per := mini(floori(float(JAM_CARS) / float(n_l)), int((qs - qe) / JAM_GAP))
+	var spots := []
+	for i in range(per):
+		for l in range(n_l):
+			# Pasy przesunięte o pół odstępu - nie stoją jak od linijki.
+			var d := qe + JAM_GAP * (float(i) + 0.5 * float(l % 2))
+			# Liczba pasów w miejscu auta (zwężenie w korku - hwy_lane_at
+			# przycina pas, dwa auta stałyby w sobie).
+			if l >= _jam_lanes(d):
+				continue
+			var xf: Transform3D = main.track.transform_at_distance(d)
+			var pos: Vector3 = xf.origin + xf.basis.x * main.hwy_lane_at(l, d)
+			if not main._can_vanish(pos):
+				return ""
+			spots.append([d, l, i == 0])
+	_make_room(spots.size())
+	var n := 0
+	for sp in spots:
+		var b := _bot(float(sp[0]), int(sp[1]), 0.0, "trap_jam")
+		if b == null:
+			break
+		var d := float(sp[0])
+		var xf: Transform3D = main.track.transform_at_distance(d)
+		# Wysokość jak na szynie (BotDriver, 0,62 m - osiadłe na kołach):
+		# zamrożony nie wisi i nie opada przy budzeniu na oczach gracza.
+		b.global_transform = Transform3D(xf.basis, xf.origin + xf.basis.x * main.hwy_lane_at(int(sp[1]), d) + xf.basis.y * 0.62)
+		b.linear_velocity = Vector3.ZERO
+		b.angular_velocity = Vector3.ZERO
+		for w in b.wheels:
+			w.omega = 0.0
+		b.freeze = true
+		var drv: BotDriver = main._drv(b)
+		drv.hold = true
+		drv.speed_k = 0.0
+		_jam_add(b, tr, bool(sp[2]))
+		n += 1
+	if n == 0:
+		return "przepadło: spawn"
+	return "ok (%d aut, %.0f-%.0f m, %d pasy)" % [n, qe, qs, n_l]
+
+
+## Pasy naszej jezdni w miejscu d (1-3; bez przekrojów 2).
+func _jam_lanes(d: float) -> int:
+	if not main.track.sections:
+		return 2
+	return clampi((main.track.sections.lanes_at(d)["fwd"] as Array).size(), 1, 3)
+
+
+## Auto do korka; awaryjne tylko z tr.hazards (poziom 3 - bez nich).
+func _jam_add(b: StuntCar, tr: Dictionary, rear: bool) -> void:
+	_jam.append({"b": b, "tr": tr, "hazard": rear and bool(tr["hazards"])})
+	var k := int(tr["k"])
+	_jam_tr[k] = tr
+	if not _jam_rear.has(k):
+		_jam_rear[k] = INF
+
+
+## Spokojne auto (ruch) dojeżdża do korka i staje na końcu - miga
+## awaryjnymi jak tył korka, o ile poziom je przewiduje.
+func _jam_join(b: StuntCar, tr: Dictionary) -> void:
+	var drv: BotDriver = main._drv(b)
+	drv.event = "trap_jam"
+	drv.speed_k = 0.0                      # pełzanie od następnego kroku
+	_jam_add(b, tr, true)
+
+
+## Korek w toku: budzenie przy graczu, rozładowanie za zatorem, awaryjne,
+## dojeżdżające spokojne auta stają na końcu.
+func _update_jams(p: float) -> void:
+	if _jam.is_empty():
+		if not _jam_rear.is_empty():
+			_jam_rear.clear()
+			_jam_tr.clear()
+		return
+	var blink := fmod(main.race_time, 0.8) < 0.4
+	for k in _jam_rear:
+		_jam_rear[k] = INF
+	var i := _jam.size() - 1
+	while i >= 0:
+		var j: Dictionary = _jam[i]
+		i -= 1
+		var b = j["b"]
+		# Auto z puli użyte ponownie ma nowego kierowcę (event "").
+		if not is_instance_valid(b) or not main._bots.has(b) or main._drv(b).event != "trap_jam":
+			_jam.remove_at(i + 1)
+			continue
+		var tr: Dictionary = j["tr"]
+		var drv: BotDriver = main._drv(b)
+		var crawl := JAM_CRAWL / maxf(_limit(drv.dist), 10.0)
+		if drv.rage > 0.05:
+			b.set_hazard(false)
+			_jam.remove_at(i + 1)
+			continue
+		if drv.hold:
+			if p > float(tr["queue_end"]) - JAM_WAKE:
+				drv.hold = false
+				b.freeze = false
+				b.linear_velocity = Vector3.ZERO
+				drv.speed_k = crawl
+		elif drv.dist > float(tr["queue_start"]):
+			if drv.speed_k < 1.0:
+				drv.speed_k = 1.0
+				b.set_hazard(false)
+				j["hazard"] = false
+			continue
+		else:
+			drv.speed_k = crawl if p > float(tr["queue_end"]) - JAM_WAKE else 0.0
+		b.set_hazard(bool(j["hazard"]) and blink)
+		var k := int(tr["k"])
+		if drv.dist < float(_jam_rear[k]):
+			_jam_rear[k] = drv.dist
+	# Spokojne auta (ruch) dojeżdżające do korka stają za nim - także na
+	# szynie, gdzie nie hamują przed autami (przejechałyby przez korek).
+	for k in _jam_rear:
+		var back := float(_jam_rear[k])
+		if back == INF:
+			continue
+		var tr: Dictionary = _jam_tr[k]
+		for b in main._bots:
+			var drv: BotDriver = main._drv(b)
+			if drv.event != "" or drv.rage > 0.05 or drv.persona != "" \
+					or drv.dist >= float(tr["queue_start"]) or drv.dist < back - JAM_JOIN:
+				continue
+			_jam_join(b, tr)
+
+
+func _jam_alive(k: int) -> bool:
+	for j in _jam:
+		var b = j["b"]
+		if int(j["tr"]["k"]) == k and is_instance_valid(b) and main._bots.has(b) \
+				and main._drv(b).event == "trap_jam":
+			return true
+	return false
+
+
+## Ruch (TrafficZone) nie stawia aut w korku ani tuż przed nim - na szynie
+## jechałyby przez stojące auta. Za korkiem i przed nim (dalej) - tak.
+func jam_blocks(d: float) -> bool:
+	for j in _jam:
+		var tr: Dictionary = j["tr"]
+		if d > float(tr["queue_end"]) - 200.0 and d < float(tr["queue_start"]) + 30.0:
+			return true
+	return false

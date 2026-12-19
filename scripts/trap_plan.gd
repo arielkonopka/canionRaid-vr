@@ -35,6 +35,14 @@ const HANDLED := [0, 1, 6, 7, 9, 10, 11, 12, 13, 14]
 const CURVE_R := [450.0, 350.0, 280.0, 220.0]
 const CURVE_TIGHTEN := 0.7
 const STRAIGHT_BEFORE := 1500.0
+## Łuk pułapki: kurs do MAX_YAW + tyle od startu (kierunek ze znaku), kąt
+## co najmniej CURVE_MIN_ANG, każda połowa (r i r_end) co najmniej
+## CURVE_MIN_LEN, między nimi przejściówka do CURVE_EASE_MID m (połowa
+## sumy krzywizn - bez skoku r -> r_end, przegląd PR #116).
+const CURVE_YAW_EXTRA := 20.0
+const CURVE_MIN_ANG := 10.0
+const CURVE_MIN_LEN := 10.0
+const CURVE_EASE_MID := 30.0
 const LIE_R := 180.0
 const LIE_TABLET := 120.0
 const DROP_GAP := [300.0, 200.0, 120.0, 60.0]
@@ -44,12 +52,17 @@ const CLEAR := [4.6, 4.4, 4.2, 4.0]
 const TREE_OFF := [3.0, 2.0, 1.2, 0.8]
 const TREE_STEP := 12.0
 const BRIDGE_LANE := [3.75, 3.5, 3.25, 3.0]
+## Skos zwężenia przed wąskim mostem i za nim: L = W * S (SectionPlan.taper_len)
+## dla przesunięcia krawędzi przy 140 km/h (most poza miastem) - 163-228 m.
+const BRIDGE_V := 140.0
 const GUST := [6.0, 9.0, 12.0, 15.0]
 const PATCH_LEN := [30.0, 50.0, 80.0, 120.0]
 const PATCH_GRIP := [0.85, 0.75, 0.6, 0.5]
 const PATCH_KIND := ["milled", "oil", "ruts", "gravel"]
 const WORKS_TAPER := [1.0, 0.8, 0.6, 0.45]
 const WINDSOCK_STEP := 300.0
+## Zapas gust_zone [m] (traps() widzi pułapki do 400 m przed d).
+const GUST_REACH := 350.0
 ## Znak zapowiedzi pułapki ("" = bez znaku; 0 i 14: A-1 w prawo / A-2 w lewo).
 const SIGN := {1: "A-12", 6: "A-30", 7: "B-16", 9: "", 10: "A-12c", 11: "A-19", 12: "A-15", 13: ""}
 
@@ -57,6 +70,12 @@ var code: SegmentCode
 var structures: StructurePlan
 var sections: SectionPlan
 var _cache := {}
+## Wąskie mosty (10) zachodzące skosem na odcinek k: k -> [pułapki] (bridge_w
+## co klatkę bez alokacji - lanes_at, pozy aut).
+var _nb_k := {}
+## Pułapki skreślone przez generator (łuk się nie zmieścił przy
+## rzeczywistym kursie) - bez znaków i tablic (przegląd PR #116: "znak bez łuku").
+var _dropped := {}
 
 
 func _init(p_code: SegmentCode, p_structures: StructurePlan, p_sections: SectionPlan) -> void:
@@ -75,12 +94,47 @@ static func sign_dist(level: int) -> float:
 ## pola rodzaju: 0/14 r, r_end, dir (+1 w prawo), angle [°], tablet (14);
 ## 1 drop_start (początek skosu zwężenia), glare; 6 queue_end (tył korka),
 ## queue_start, hazards; 7 clear; 9 end, tree_off; 10 end, lane_w,
-## shoulder; 11 end, gust; 12 end, grip, kind; 13 end, taper_k,
-## late_arrow, ghost_lines.
+## shoulder, taper (skos przed d i za end); 11 end, gust; 12 end, grip,
+## kind; 13 end, taper_k, late_arrow, ghost_lines.
 func trap(k: int) -> Dictionary:
+	if _dropped.has(k):
+		return {}
+	return _raw(k)
+
+
+## Pułapka k bez skreśleń generatora - do reguł sąsiedztwa w _make, żeby
+## plan nie zależał od tego, czy sąsiad został już skreślony (kolejność
+## budowy kawałków, cache); jak w tools/trap_plan_sim.py.
+func _raw(k: int) -> Dictionary:
 	if not _cache.has(k):
 		_cache[k] = _make(k)
 	return _cache[k]
+
+
+## Generator skreśla pułapkę k (łuk 0 / 14 nie mieści się przy kursie, jaki
+## trasa ma na prostej przed nim). Wołane na początku prostej
+## STRAIGHT_BEFORE - przed budową kawałka ze znakiem.
+func drop(k: int) -> void:
+	_dropped[k] = true
+
+
+## Kształt łuku pułapki 0 / 14 przy kursie `yaw` [rad] na jego początku:
+## {"ang", "l", "mid", "len"} albo {} (nie mieści się). Odcinki: wejście
+## EASE (połowa k1), l (k1), mid (średnia k1 i k2), l (k2), wyjście EASE
+## (połowa k2); druga połowa łuku (po długości) ciaśniej.
+static func curve_shape(tr: Dictionary, yaw := 0.0) -> Dictionary:
+	var dir := float(tr["dir"])
+	var ang := minf(deg_to_rad(float(tr["angle"])),
+			HighwayGenerator.MAX_YAW + deg_to_rad(CURVE_YAW_EXTRA) - dir * yaw)
+	var ks := 1.0 / float(tr["r"]) + 1.0 / float(tr["r_end"])
+	var half := ang / ks - HighwayGenerator.EASE * 0.5        # l + mid / 2
+	var mid := 0.0
+	if not is_equal_approx(float(tr["r"]), float(tr["r_end"])):
+		mid = clampf(2.0 * (half - CURVE_MIN_LEN), 0.0, CURVE_EASE_MID)
+	var l := half - mid * 0.5
+	if ang < deg_to_rad(CURVE_MIN_ANG) or l < CURVE_MIN_LEN:
+		return {}
+	return {"ang": ang, "l": l, "mid": mid, "len": 2.0 * l + mid + 2.0 * HighwayGenerator.EASE}
 
 
 func _structure_in(k: int, kind: int) -> Dictionary:
@@ -133,10 +187,19 @@ func _make(k: int) -> Dictionary:
 			var z := _structure_in(k, 2)
 			if z.is_empty():
 				return {}
+			var tp := SectionPlan.taper_len((WIDTH - 2.0 * float(BRIDGE_LANE[lvl])) * 0.5, BRIDGE_V)
+			# Skos i pomost poza strefami przekrojów (inaczej szerokość jezdni
+			# skakałaby na granicy strefy, a znak by kłamał) - przepada.
+			var a := float(z["start"]) - tp - 50.0
+			var b := float(z["end"]) + tp + 50.0
+			for sz in sections.zones(a, b):
+				if float(sz["end"]) > a and float(sz["start"]) < b:
+					return {}
 			tr["d"] = float(z["start"])
 			tr["end"] = float(z["end"])
 			tr["lane_w"] = BRIDGE_LANE[lvl]
 			tr["shoulder"] = false
+			tr["taper"] = tp
 		11:
 			var z := _structure_in(k, 6)
 			if z.is_empty():
@@ -159,8 +222,14 @@ func _make(k: int) -> Dictionary:
 				tr["late_arrow"] = lvl >= 1
 				tr["ghost_lines"] = lvl >= 2
 		0, 14:
-			if _busy(base - STRAIGHT_BEFORE, base + 500.0):
+			if _busy(base - STRAIGHT_BEFORE, base + 500.0) or _plan_busy(base - STRAIGHT_BEFORE, base + 550.0):
 				return {}
+			# Łuk wcześniej niż prosta przed tym (+ długość łuku) - ten przepada.
+			for j in [1, 2]:
+				var pr := _raw(k - j) if k >= j else {}
+				if not pr.is_empty() and int(pr["trap"]) in [0, 14] \
+						and float(pr["d"]) > base - STRAIGHT_BEFORE - 500.0:
+					return {}
 			var r: float = CURVE_R[lvl] if t == 0 else LIE_R
 			tr["d"] = base
 			tr["r"] = r
@@ -169,8 +238,16 @@ func _make(k: int) -> Dictionary:
 			tr["angle"] = 25.0 + 5.0 * float(v & 3)
 			if t == 14:
 				tr["tablet"] = LIE_TABLET
+			# Nie mieści się nawet przy kursie 0 (przegląd PR #116: znak bez
+			# łuku) - bez pułapki. Kurs na trasie sprawdza generator (drop).
+			if curve_shape(tr).is_empty():
+				return {}
 		12:
 			if _busy(base - 100.0, base + 200.0):
+				return {}
+			# Plama tuż za łukiem pułapki z odcinka wcześniej - przepada.
+			var pc := _raw(k - 1) if k >= 1 else {}
+			if not pc.is_empty() and int(pc["trap"]) in [0, 14] and float(pc["d"]) + 500.0 > base - 100.0:
 				return {}
 			tr["d"] = base
 			tr["end"] = base + float(PATCH_LEN[lvl])
@@ -189,6 +266,23 @@ func _busy(d0: float, d1: float) -> bool:
 	return false
 
 
+## Plan trasy (bez niego - Python, testy): zmiana ograniczenia, stacja
+## i warsztat (ze znakiem zjazdu SERVICE_SIGN_DIST przed), skocznia
+## w [d0, d1]. Tam generator dzieli odcinki albo kładzie moduł przez
+## znacznik łuku. Także miasto: łuk pułapki to zakręt autostrady przy
+## 140 km/h, w mieście (30 km/h) nie jest pułapką. Małe miasto (1 km)
+## łapały już zmiany ograniczenia, duże (5 km) mieściło całe okno łuku
+## bez zmiany - łuk poziomu 3 w km 102 trasy 997 (trap_drive_test -- luk3).
+func _plan_busy(d0: float, d1: float) -> bool:
+	var p: HighwayPlan = structures.plan if structures else null
+	if p == null:
+		return false
+	var d1s := d1 + TrackGenerator.SERVICE_SIGN_DIST
+	return not (p.limit_changes(d0, d1).is_empty() and p.stations_between(d0, d1s).is_empty()
+			and p.workshops_between(d0, d1s).is_empty() and p.jumps_between(d0, d1).is_empty()
+			and p.cities_between(d0, d1).is_empty())
+
+
 ## Pułapki, których zapowiedź albo treść wypada w [d0, d1).
 func traps(d0: float, d1: float) -> Array:
 	var out := []
@@ -199,7 +293,9 @@ func traps(d0: float, d1: float) -> Array:
 		if tr.is_empty():
 			continue
 		var far := maxf(float(tr.get("end", tr["d"])), maxf(float(tr.get("queue_start", 0.0)), float(tr.get("drop_start", 0.0))))
-		if far >= d0 - 400.0 and float(tr["d"]) - 400.0 < d1:
+		# Najbliższy: skos wąskiego mostu (10) przed "d", znak przed skosem.
+		var near := float(tr["d"]) - float(tr.get("taper", 0.0))
+		if far >= d0 - 400.0 and near - 400.0 < d1:
 			out.append(tr)
 	return out
 
@@ -238,7 +334,8 @@ func _items(tr: Dictionary) -> Array:
 		out.append({"d": d - float(SIGN_DIST[0]), "x": right, "kind": "tablet_%d" % int(tr["tablet"])})
 		return out
 	if sign != "" and sd >= 0.0:
-		var at := float(tr["drop_start"]) if t == 1 else float(tr.get("queue_end", d))
+		# Przed skosem zwężenia (1, 10), nie przed samym zwężeniem.
+		var at := float(tr["drop_start"]) if t == 1 else float(tr.get("queue_end", d)) - float(tr.get("taper", 0.0))
 		out.append({"d": at - sd, "x": right, "kind": sign})
 	match t:
 		7:
@@ -273,15 +370,66 @@ func surface_at(d: float) -> Dictionary:
 	return {}
 
 
+## Szerokość jezdni na wąskim moście (pułapka 10) w miejscu d albo NAN:
+## na pomoście 2 x lane_w (bez poboczy), na skosie (taper przed i za)
+## smoothstep od WIDTH - jak StuntTrack wewnątrz odcinka (generator dzieli
+## w punktach skosu). Rozkład pasów z szerokości - HighwayGenerator.lane_center.
+func bridge_w(d: float) -> float:
+	var k := int(floor(d / SEG_LEN))
+	if not _nb_k.has(k):
+		var lst := []
+		for t in traps(k * SEG_LEN, (k + 1) * SEG_LEN):
+			if int(t["trap"]) == 10 and float(t["d"]) - float(t["taper"]) < (k + 1) * SEG_LEN \
+					and float(t["end"]) + float(t["taper"]) > k * SEG_LEN:
+				lst.append(t)
+		_nb_k[k] = lst
+	for tr in _nb_k[k]:
+		var tp := float(tr["taper"])
+		var a := float(tr["d"]) - tp
+		var b := float(tr["end"]) + tp
+		if d >= a and d < b:
+			var f := smoothstep(0.0, 1.0, minf((d - a) / tp, (b - d) / tp))
+			return WIDTH - (WIDTH - 2.0 * float(tr["lane_w"])) * f
+	return NAN
+
+
 ## Wiatr boczny [m/s, + w prawo względem kierunku jazdy] na estakadzie
 ## z pułapką 11 w chwili t [s]; 0 gdzie indziej. Porywy: dwa sinusy (7 i 2,3 s)
 ## z fazą z hasha, zawsze 0..gust, łagodnie na brzegach (100 m).
 func gust(d: float, t: float) -> float:
 	for tr in traps(d, d + 0.001):
 		if int(tr["trap"]) == 11 and d >= float(tr["d"]) and d < float(tr["end"]):
-			var ph := float(SegmentCode._mix(0x51ED270B, int(tr["k"]))) / 4294967296.0 * TAU
-			var s := 0.5 + 0.35 * sin(TAU * t / 7.0 + ph) + 0.15 * sin(TAU * t / 2.3 + 2.0 * ph)
-			var edge := minf(1.0, minf((d - float(tr["d"])) / 100.0, (float(tr["end"]) - d) / 100.0))
-			var side := 1.0 if int(tr["k"]) % 2 == 0 else -1.0
-			return side * float(tr["gust"]) * maxf(s, 0.0) * edge
+			return gust_in(tr, d, t)
 	return 0.0
+
+
+## Jak gust(), ale dla znanej pułapki 11 (bez szukania - bez alokacji; do
+## kroku fizyki). Poza [d, end) pułapki 0.
+static func gust_in(tr: Dictionary, d: float, t: float) -> float:
+	if d < float(tr["d"]) or d >= float(tr["end"]):
+		return 0.0
+	var ph := float(SegmentCode._mix(0x51ED270B, int(tr["k"]))) / 4294967296.0 * TAU
+	var s := 0.5 + 0.35 * sin(TAU * t / 7.0 + ph) + 0.15 * sin(TAU * t / 2.3 + 2.0 * ph)
+	var edge := minf(1.0, minf((d - float(tr["d"])) / 100.0, (float(tr["end"]) - d) / 100.0))
+	var side := 1.0 if int(tr["k"]) % 2 == 0 else -1.0
+	return side * float(tr["gust"]) * maxf(s, 0.0) * edge
+
+
+## Pułapka 11 do trzymania przez auto (liczy gust_in co krok): ta, w której
+## strefie leży d, inaczej najbliższa przed d (do GUST_REACH), inaczej
+## najbliższa za d (do GUST_REACH), albo {}.
+func gust_zone(d: float) -> Dictionary:
+	var ahead := {}
+	var behind := {}
+	for tr in traps(d, d + 0.001):
+		if int(tr["trap"]) != 11:
+			continue
+		var a := float(tr["d"])
+		var e := float(tr["end"])
+		if d >= a and d < e:
+			return tr
+		if d < a and a - d <= GUST_REACH and (ahead.is_empty() or a < float(ahead["d"])):
+			ahead = tr
+		elif d >= e and d - e < GUST_REACH and (behind.is_empty() or e > float(behind["end"])):
+			behind = tr
+	return ahead if not ahead.is_empty() else behind

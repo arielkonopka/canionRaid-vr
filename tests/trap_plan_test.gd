@@ -51,10 +51,22 @@ func _python_twin() -> void:
 			_fail("pułapka %d: %s, Python %s" % [i, tr, e])
 	if trs.size() > 1 and (absf(float(trs[1]["r_end"]) - 245.0) > 0.01 or int(trs[1]["dir"]) != -1):
 		_fail("łuk k 12: %s" % trs[1])
-	if tp.items(0.0, 150000.0).size() != 319:
-		_fail("elementów do 150 km: %d, Python 319" % tp.items(0.0, 150000.0).size())
+	# 318 (było 319): wąski most (10) przepada, gdy skos wpada w strefę
+	# przekroju.
+	if tp.items(0.0, 150000.0).size() != 318:
+		_fail("elementów do 150 km: %d, Python 318" % tp.items(0.0, 150000.0).size())
+	# Znak wąskiego mostu k 51 przed skosem (184,9 m), nie przed pomostem;
+	# zapytanie o sam odcinek ze znakiem też go zwraca (traps: skos w "near").
+	var ns := tp.items(61000.0, 61100.0)
+	if ns.size() != 1 or String(ns[0]["kind"]) != "A-12c" or absf(float(ns[0]["d"]) - 61065.1025) > 0.01:
+		_fail("znak A-12c k 51: %s, Python 61065.1025" % [ns])
 	if absf(tp.gust(59350.0, 3.0) - (-1.89213)) > 0.001:
 		_fail("poryw k 49: %f, Python -1.89213" % tp.gust(59350.0, 3.0))
+	# Skreślony przez generator (kurs na trasie) - bez znaku i tablic U-3.
+	var n_before := tp.items(0.0, 150000.0).size()
+	tp.drop(12)
+	if not tp.trap(12).is_empty() or tp.items(0.0, 150000.0).size() != n_before - 7:
+		_fail("skreślony łuk k 12 dalej ma elementy: %d -> %d" % [n_before, tp.items(0.0, 150000.0).size()])
 	var s := tp.surface_at(13955.0)
 	if String(s.get("kind", "")) != "ruts" or absf(float(s.get("grip", 0.0)) - 0.75) > 0.001:
 		_fail("plama k 11: %s" % s)
@@ -74,6 +86,13 @@ func _invariants(tp: TrapPlan, d1: float, label: String) -> void:
 			_fail("%s: pułapka spoza 4a %s" % [label, tr])
 		if (t == 0 or t == 14) and tp._busy(float(tr["d"]) - TrapPlan.STRAIGHT_BEFORE, float(tr["d"]) + 500.0):
 			_fail("%s: łuk bez prostej %s" % [label, tr])
+		if (t == 0 or t == 14) and TrapPlan.curve_shape(tr).is_empty():
+			_fail("%s: łuk się nie mieści (znak bez łuku) %s" % [label, tr])
+		# Łuk pułapki to zakręt autostrady - nie w mieście (duże miasto 5 km
+		# mieściło całe okno łuku bez zmiany ograniczenia).
+		if (t == 0 or t == 14) and tp.structures.plan != null \
+				and not tp.structures.plan.cities_between(float(tr["d"]) - TrapPlan.STRAIGHT_BEFORE, float(tr["d"]) + 550.0).is_empty():
+			_fail("%s: łuk pułapki w mieście %s" % [label, tr])
 		var need := {1: 1, 7: 3, 10: 2, 11: 6}
 		if need.has(t):
 			var ok := false
@@ -82,6 +101,24 @@ func _invariants(tp: TrapPlan, d1: float, label: String) -> void:
 					ok = true
 			if not ok:
 				_fail("%s: pułapka %d bez budowli %s" % [label, t, tr])
+		if t == 10:
+			# Wąski most: pomost 2 x lane_w, skos poza strefami przekrojów.
+			var tp_l := float(tr["taper"])
+			if absf(tp.bridge_w((float(tr["d"]) + float(tr["end"])) * 0.5) - 2.0 * float(tr["lane_w"])) > 0.001 \
+					or not is_nan(tp.bridge_w(float(tr["d"]) - tp_l - 1.0)) or not is_nan(tp.bridge_w(float(tr["end"]) + tp_l + 1.0)):
+				_fail("%s: szerokość wąskiego mostu %s" % [label, tr])
+			for z in tp.sections.zones(float(tr["d"]) - tp_l, float(tr["end"]) + tp_l):
+				if float(z["end"]) > float(tr["d"]) - tp_l and float(z["start"]) < float(tr["end"]) + tp_l:
+					_fail("%s: wąski most w strefie przekroju %s" % [label, tr])
+			# Zapowiedź przed skosem: jezdnia nie zwęża się przed znakiem.
+			var sd_ok := false
+			for it in tp._items(tr):
+				if String(it["kind"]) == "A-12c" and float(it["d"]) < float(tr["d"]) - tp_l:
+					sd_ok = true
+			if not sd_ok or not is_nan(tp.bridge_w(float(tr["d"]) - tp_l - 0.01)) \
+					or absf(tp.bridge_w(float(tr["d"]) - tp_l * 0.75)
+					- (TrapPlan.WIDTH - (TrapPlan.WIDTH - 2.0 * float(tr["lane_w"])) * 0.15625)) > 0.001:
+				_fail("%s: znak A-12c nie przed skosem albo skos nie smoothstep (1/4: 0,15625) %s" % [label, tr])
 		if t == 14:
 			if not lies.is_empty() and k - lies[lies.size() - 1] < SegmentCode.LIE_GAP:
 				_fail("%s: znak kłamie za często %d" % [label, k])
@@ -91,6 +128,19 @@ func _invariants(tp: TrapPlan, d1: float, label: String) -> void:
 				if absf(tp.gust((float(tr["d"]) + float(tr["end"])) * 0.5, float(i) * 0.37)) > float(tr["gust"]) + 0.001:
 					_fail("%s: poryw ponad limit %s" % [label, tr])
 					break
+			# gust_zone: strefa z d, inaczej najbliższa przed, inaczej za.
+			var a := float(tr["d"])
+			var e := float(tr["end"])
+			for q in [[a + 1.0, 0], [a - 1.0, -1], [e + 1.0, 1]]:
+				var dq := float(q[0])
+				var z := tp.gust_zone(dq)
+				var ok := not z.is_empty() and (int(z["k"]) == k or (dq >= float(z["d"]) and dq < float(z["end"])))
+				if q[1] == 1 and not z.is_empty() and dq < float(z["d"]):
+					ok = float(z["d"]) - dq <= TrapPlan.GUST_REACH
+				if q[1] == 0:
+					ok = not z.is_empty() and int(z["k"]) == k
+				if not ok:
+					_fail("%s: gust_zone(%.0f) = %s, pułapka %s" % [label, dq, z, tr])
 		# Drabina: poziom 3 - znak późno (SIGN_AT_3 = true, decyzja użytkownika
 		# 2026-11-17: "zawsze znak, najwyżej późno") albo bez znaku (false).
 		if int(tr["level"]) == 3 and t != 14:

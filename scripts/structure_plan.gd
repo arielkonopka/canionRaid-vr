@@ -17,7 +17,7 @@ class_name StructurePlan
 ##   2 most nad rzeką - rzeka 80-400 m + przęsła nad brzegami, poziomo;
 ##     `clear` - prześwit nad wodą 8-29 m;
 ##   3 wiadukt kolejowy nad drogą - pomost 14 m, prześwit 6,5 m (pułapka 7:
-##     4,4 m); s_param & 3 = pociąg (0 brak, 1 z lewej, 2 z prawej, 3 dwa),
+##     TrapPlan.CLEAR wg poziomu, 4,6-4,0 m); s_param & 3 = pociąg (0 brak, 1 z lewej, 2 z prawej, 3 dwa),
 ##     & 4 = towarowy (długi, wolny);
 ##   4 podjazd - 1,2-3,6 km pod górę, 3-8 %;
 ##   5 zjazd z serpentynami - w dół (tylko gdy jest skąd), limit 80,
@@ -49,7 +49,6 @@ const VC_MIN := 80.0
 const MIN_PIECE := 150.0
 const LEAD := 70.0
 const CLEAR_RAIL := 6.5
-const CLEAR_RAIL_LOW := 4.4
 const TUNNEL_COVER := [30.0, 60.0, 90.0, 140.0]
 const PIER_STEP := {2: 45.0, 6: 55.0}
 const PIER_MIN := 3.0
@@ -173,7 +172,7 @@ func _zone(k: int, seg: Dictionary, start: float) -> Dictionary:
 			z["length"] = river + 2.0 * BRIDGE_BANK
 		3:
 			z["length"] = LEN[3][ln]
-			z["clear"] = CLEAR_RAIL_LOW if int(seg["trap"]) == 7 else CLEAR_RAIL
+			z["clear"] = float(TrapPlan.CLEAR[int(seg["trap_level"])]) if int(seg["trap"]) == 7 else CLEAR_RAIL
 			z["train"] = p & 3
 			z["freight"] = (p & 4) != 0
 		4:

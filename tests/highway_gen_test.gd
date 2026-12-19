@@ -173,7 +173,7 @@ func _check_buildings(mmi: MultiMeshInstance3D, smp: Array, edges: Vector2) -> i
 	for i in range(mm.instance_count):
 		var xf: Transform3D = xs[i] if i < xs.size() else mm.get_instance_transform(i)
 		var c := xf.origin
-		var half_depth := xf.basis.z.length() * 0.5
+		var half_depth := 0.0
 		var best := INF
 		var lat := 0.0
 		for s in smp:
@@ -183,6 +183,10 @@ func _check_buildings(mmi: MultiMeshInstance3D, smp: Array, edges: Vector2) -> i
 				best = dsq
 				var r: Vector3 = ((s["right"] as Vector3) * Vector3(1, 0, 1)).normalized()
 				lat = (c - Vector3(p.x, c.y, p.z)).dot(r)
+				# Pół rozciągłości pudła w poprzek drogi z obu osi poziomych
+				# (nie zakładamy, która to głębokość - front w poprzek wchodził
+				# na jezdnię w dużym mieście, a test liczył oś wzdłuż drogi).
+				half_depth = 0.5 * (absf(xf.basis.x.dot(r)) + absf(xf.basis.z.dot(r)))
 		var inner := lat - half_depth if lat > 0.0 else -lat - half_depth
 		var edge := edges.y if lat > 0.0 else -edges.x
 		if inner < edge + HighwayScenery.SIDEWALK - 0.05:

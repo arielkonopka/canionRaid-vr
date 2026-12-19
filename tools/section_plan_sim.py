@@ -42,6 +42,11 @@ HANDLED = (2, 3, 4, 6, 7)  # 1 (podjazd) i 5 (rozjazd) - etap 3
 
 LIMIT = {7: 100.0, 6: 80.0, 4: 90.0, 3: 90.0, 2: 140.0}
 SIGN_IN = {7: "A-12", 6: "A-14", 4: "D-10", 3: "D-10", 2: ""}
+# Pułapka 13 (trudniejsze roboty, etap 4a): skos x tyle wg poziomu - kopia
+# TrapPlan.WORKS_TAPER (trap_plan_sim importuje ten plik, więc bez importu).
+# Pułapka 1 (zwężenie za tunelem) wymaga StructurePlan - tu jej nie ma,
+# jak w GDScript bez `structures`.
+WORKS_TAPER = [1.0, 0.8, 0.6, 0.45]
 
 
 def taper_len(w, v_kmh):
@@ -91,10 +96,17 @@ class SectionPlan:
         lim = LIMIT[s]
         t_in = taper_len(LANE_W, lim) if s != 2 else taper_len(LANE_W, lim) * 0.5
         t_out = OUT_TAPER if s in (7, 6) else t_in
+        extra = {}
+        if seg["trap"] == 13 and s == 6:
+            lvl = seg["trap_level"]
+            t_in *= WORKS_TAPER[lvl]
+            extra = dict(trap=13, late_arrow=lvl >= 1, ghost_lines=lvl >= 2)
         if end - start < t_in + BODY_MIN[s] + t_out:
             return None
-        return dict(k=k, section=s, start=start, end=end, t_in=t_in, t_out=t_out, limit=lim,
-                    side=seg["variant"] & 1, first=seg["variant"] >> 1 & 1)
+        z = dict(k=k, section=s, start=start, end=end, t_in=t_in, t_out=t_out, limit=lim,
+                 side=seg["variant"] & 1, first=seg["variant"] >> 1 & 1)
+        z.update(extra)
+        return z
 
     def zones(self, d0, d1):
         out = []
@@ -224,7 +236,8 @@ class SectionPlan:
             sgn = -1.0 if closed < 0 else 1.0
             outer = closed + sgn * (LANE_W / 2 - 0.3)   # przy krawędzi pasa zamkniętego
             inner = X_SPLIT + sgn * 0.3                 # przy linii między pasami
-            out.append(dict(d=a - 10.0, x=outer, kind="arrow_board"))
+            # Pułapka 13 (late_arrow): tablica już na skosie.
+            out.append(dict(d=a + t * 0.3 if z.get("late_arrow") else a - 10.0, x=outer, kind="arrow_board"))
             n = int(t / CONE_TAPER_STEP)
             for i in range(n + 1):
                 f = i / n

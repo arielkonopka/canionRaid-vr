@@ -639,6 +639,7 @@ func _physics_process(delta: float) -> void:
 	if _player_dummy:
 		_player_dummy.update(car.throttle, car.brake, delta, car.clutch_pedal())
 	_watch_incident(delta)
+	_player_wind(delta)
 	update_race(delta)
 	_record_replay()
 	_knock_cones()
@@ -656,6 +657,49 @@ func _physics_process(delta: float) -> void:
 		Perf.add("naprzeciw", t0)
 	else:
 		Perf.add("boty_mgr", t0)
+
+
+## Boczny wiatr (pułapka 11, jawna siła - decyzja użytkownika 2026-11-17):
+## c.wind [m/s, świat] z TrapPlan.gust_in w miejscu d auta (right - prawa
+## strona drogi). Strefę szuka co WIND_REFRESH m (traps() alokuje), krok to
+## sam rachunek. Auta na szynie / kinematyczne są zamrożone - bez siły.
+const WIND_REFRESH := 100.0
+## Gracz: dystans i oś drogi z _watch_track (co 0,2 s) posuwane co krok
+## prędkością wzdłuż drogi (bez tego wiatr spóźniał się do ~5 m).
+var _wind_d := 0.0
+var _wind_right := Vector3.RIGHT
+var _wind_fwd := Vector3.FORWARD
+
+
+func _player_wind(delta: float) -> void:
+	if not _endless or track.traps == null:
+		return
+	_wind_d += car.linear_velocity.dot(_wind_fwd) * delta
+	var z: Dictionary = car.wind_zone
+	if not z.is_empty() and _wind_d > float(z["d"]) - 10.0 and _wind_d < float(z["end"]) + 10.0:
+		# Oś drogi w strefie co krok (bsearch po próbkach, bez alokacji).
+		var b: Basis = track.transform_at_distance(_wind_d).basis
+		_wind_right = b.x
+		_wind_fwd = -b.z
+	car_wind(car, _wind_d, _wind_right)
+	if not car.wind_zone.is_empty():
+		track.windsocks_step(_wind_d, race_time)
+
+
+func car_wind(c: StuntCar, d: float, right: Vector3) -> void:
+	if not _endless or track.traps == null:
+		return
+	# Szukanie strefy co WIND_REFRESH m i raz po wyjeździe z trzymanej
+	# (następna może zaczynać się tuż za nią).
+	var z: Dictionary = c.wind_zone
+	if absf(d - c.wind_zone_d) > WIND_REFRESH \
+			or (not z.is_empty() and d >= float(z["end"]) and c.wind_zone_d < float(z["end"])):
+		c.wind_zone_d = d
+		c.wind_zone = track.traps.gust_zone(d)
+	if c.wind_zone.is_empty():
+		c.wind = Vector3.ZERO
+		return
+	c.wind = Vector3(right.x, 0.0, right.z).normalized() * TrapPlan.gust_in(c.wind_zone, d, race_time)
 
 
 ## Most nad rzeką (etap 3a): ziemia pod mostem ma dziurę na rzekę - wariant
@@ -989,6 +1033,40 @@ func _bot_style(bot: StuntCar, st: String) -> void:
 	bot.apply_suspension_preset(d["suspension"])
 
 
+## Wysoka zabudowa (pułapka 7, niski wiadukt): część furgonów botów ze
+## skrzynią CARGO_H m; do CARGO_NEAR przed niskim wiaduktem także część
+## innych aut (zamienione na furgon). Wybór z hasha miejsca, nie z _bot_rng
+## (reszta ruchu i odrodzenia bez zmian).
+const CARGO_H := [4.1, 4.3, 4.5, 4.7]
+const CARGO_P := 0.4
+const CARGO_NEAR_P := 0.15
+const CARGO_NEAR := 4000.0
+func _bot_cargo(bot: StuntCar, d: float) -> void:
+	var hh := SegmentCode._mix(0xCA460, int(d))
+	var u := float(hh & 0xFFFF) / 65536.0
+	var tall := bot.style == "furgon" and u < CARGO_P
+	var tp = track.get("traps") if track else null
+	if not tall and tp != null and u < CARGO_NEAR_P:
+		for tr in (tp as TrapPlan).traps(d, d + CARGO_NEAR):
+			if int(tr["trap"]) == 7 and float(tr["d"]) > d:
+				tall = true
+				_bot_style(bot, "furgon")
+				break
+	bot.set_cargo(float(CARGO_H[(hh >> 16) & 3]) if tall else 0.0)
+
+
+## Furiat rozbity o niski wiadukt (pułapka 7) w zasięgu wzroku gracza (z fizyką
+## albo wbity na szynie - low_crash, do 250 m - pościg bywa za graczem, w lusterku): punkty jak za rozbicie.
+func _trap_wreck(b: StuntCar, drv: BotDriver) -> bool:
+	var tp = track.get("traps") if track else null
+	if b.cargo_h <= 0.0 or tp == null or (drv.on_rail and not drv.low_crash) or absf(drv.dist - _last_safe_dist) > 250.0:
+		return false
+	for tr in (tp as TrapPlan).traps(drv.dist - 100.0, drv.dist + 100.0):
+		if int(tr["trap"]) == 7 and absf(drv.dist - float(tr["d"])) < 80.0 and float(tr["clear"]) < b.cargo_h:
+			return true
+	return false
+
+
 ## Wybuch auta `c` (gracz, bot, auto ze scenki) w kolorze jego lakieru.
 func _explode(c: StuntCar) -> void:
 	Perf.mark("explosion")
@@ -1039,12 +1117,14 @@ func _take_bot() -> StuntCar:
 	b.freeze = false
 	b.repair()
 	b.fuel = 1.0
+	b.handbrake = 0.0                   # po postoju przed niskim wiaduktem
 	b.TIRE_SUBSTEPS = 2
 	# Auto po ekstremiście (przegląd chmury 2026-11-13): zwykła moc botów
 	# i zgaszone długie, także gdy zniknął w trakcie mrugania.
 	if b.engine_type != "petrol" or absf(b.engine_power_kw - 250.0) > 0.5:
 		b.apply_engine("petrol", 250)
 	b.set_high_beam(0.0)
+	b.set_hazard(false)                   # po korku za szczytem (pułapka 6)
 	return b
 
 
@@ -1199,17 +1279,25 @@ func _feud_scan() -> void:
 		order[ida] = i
 		if not room:
 			continue
+		# Wysoki w kolejce przed niskim wiaduktem nie wchodzi w waśń
+		# (BotDriver.low_waiting): stojących w niej mijają i stoją obok
+		# siebie wrogowie, a w szale ruszałby z miejsca w tył poprzedniego.
+		if _drv(a).low_waiting():
+			continue
 		var sa := _in_sight(a)
 		# Wyprzedzenie: para zamieniła się kolejnością od poprzedniego skanu.
 		if i > 0:
 			var p: StuntCar = phys[i - 1]
 			var idp := p.get_instance_id()
-			if _feud_order.has(ida) and _feud_order.has(idp) and int(_feud_order[ida]) < int(_feud_order[idp]):
+			if _feud_order.has(ida) and _feud_order.has(idp) and int(_feud_order[ida]) < int(_feud_order[idp]) \
+					and not _drv(p).low_waiting():
 				_feud_events(feud.on_overtake(ida, idp, now, sa and _in_sight(p)))
 		for j in [i + 1, i + 2]:
 			if j >= phys.size():
 				break
 			var c: StuntCar = phys[j]
+			if _drv(c).low_waiting():
+				continue
 			var dd := absf(_drv(c).dist - _drv(a).dist)
 			if dd < FeudDirector.NEAR_SPARK_R:
 				_feud_events(feud.on_near(ida, c.get_instance_id(), 0.25, now, sa and _in_sight(c)))
@@ -1357,7 +1445,7 @@ func _update_extremist() -> void:
 func _spawn_extremist() -> void:
 	var d := _last_safe_dist - _bot_rng.randf_range(350.0, 500.0)
 	var xf: Transform3D = track.transform_at_distance(d)
-	if not _can_vanish(xf.origin + xf.basis.x * hwy_lane_off(1)):
+	if not _can_vanish(xf.origin + xf.basis.x * hwy_lane_bridge(1, d)):
 		return
 	var n := _bots.size()
 	_spawn_bot(d, 1, 200.0)
@@ -1572,12 +1660,22 @@ func _update_bots(delta: float) -> void:
 				and _can_vanish(b.global_position):
 			gone = true
 		var dead: bool = b.is_wrecked or drv.flipped_time > 3.0 or b.global_position.y < -50.0
+		if drv.low_crash:
+			# Wysoki na szynie wbity w niski wiadukt (BotDriver._update_rail):
+			# poza wzrokiem znika, w zasięgu wzroku wybucha.
+			if _can_vanish(b.global_position):
+				gone = true
+			else:
+				dead = true
 		if gone or dead:
 			if drv.rage > 0.05:
 				# Spadek w otchłań (błąd toru, nie zasługa gracza) - "lost",
 				# bez premii za wybuch (przegląd punktacji).
 				var fell_out: bool = b.global_position.y < -50.0
-				score_chase_close(b, "wreck" if dead and not fell_out else "lost")
+				var why := "wreck" if dead and not fell_out else "lost"
+				if why == "wreck" and _trap_wreck(b, drv):
+					why = "trap"
+				score_chase_close(b, why)
 			if dead:
 				if b == _extremist and race_time - _x_contact_t < 10.0:
 					_score_pay(score.award_free("extremist_wreck", 500, race_time, "EKSTREMISTA ROZBITY"))
@@ -1646,6 +1744,15 @@ func hwy_lane_off(lane: int) -> float:
 	return HighwayGenerator.lane_center(lane)
 
 
+## Jak hwy_lane_off, ale na wąskim moście (pułapka 10) i jego skosie pas
+## węższej jezdni (balustrada tuż przy pasie). Strefy przekrojów - hwy_lane_at.
+func hwy_lane_bridge(lane: int, d: float) -> float:
+	if not (_endless and track.autostrada and track.traps):
+		return hwy_lane_off(lane)
+	var w: float = track.traps.bridge_w(d)
+	return hwy_lane_off(lane) if is_nan(w) else HighwayGenerator.lane_center(lane, false, w)
+
+
 ## Oś pasu `lane` w miejscu d z przekrojem (SectionPlan, etap 2): pasy
 ## naszego kierunku od prawego, indeks przycięty do liczby pasów (zwężenie:
 ## oba pasy jadą jedynym otwartym). Bez przekrojów - hwy_lane_off.
@@ -1670,6 +1777,7 @@ func _spawn_bot(d: float, lane_i := -1, speed_kmh := -1.0) -> void:
 	Perf.mark("bot_spawn")
 	var bot := _take_bot()
 	_bot_style(bot, _pick_style())
+	_bot_cargo(bot, d)
 	var gs := _gs
 	if gs:
 		# Gang bota (FeudDirector): kolor gangu, żeby było widać, kto z kim.
@@ -2086,11 +2194,16 @@ func _update_warning(delta: float) -> void:
 		elif m.has("grade"):
 			kind = "climb" if m["grade"] > 0 else "descent"
 			value = absi(m["grade"])
-		elif prev_surf == "dry" and s["surface"] != "dry" and s["surface"] != "kicker":
+		# Plama pułapki 12 ("patch0-3") ma tylko znak A-15 z TrapPlan
+		# (odległość wg poziomu), jak w StuntTrack.build - tu liczy się jak sucha.
+		var surf := String(s["surface"])
+		if surf.begins_with("patch"):
+			surf = "dry"
+		if kind == "" and prev_surf == "dry" and surf != "dry" and surf != "kicker":
 			kind = "slippery"
 		if kind != "":
 			break
-		prev_surf = s["surface"]
+		prev_surf = surf
 	# Pod kolumną postępu (która stoi przy prawej krawędzi mapki).
 	# Niżej niż kolumna tekstu (nie zasłania jej ostatnich linii).
 	var pos := _race_label.position + Vector3(0.02, -0.105, 0.0)
@@ -2344,6 +2457,7 @@ func _process(delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	_update_rain(delta)
 	_update_weather_look(delta)
+	_update_glare(delta)
 	Perf.add("deszcz", t0)
 	_update_traffic_audio(delta)
 	_log_perf(delta)
@@ -2521,6 +2635,11 @@ func _watch_track(delta: float) -> void:
 	if info.is_empty() or not info.has("sample"):
 		return
 	var s: Dictionary = info["sample"]
+	# Jak _last_safe_dist: bez skoku wstecz nad wcześniejszym kawałkiem.
+	if not (_endless and float(s["dist"]) < _last_safe_dist - 300.0):
+		_wind_d = float(s["dist"])
+		_wind_right = s["right"]
+		_wind_fwd = s["fwd"]
 	current_limit = s.get("limit", 100.0)
 	_lateral = info.get("offset", 0.0)
 	_rain_target = float(s.get("rain", 0))
@@ -2737,7 +2856,7 @@ func _safe_pose(d: float) -> Transform3D:
 		var w: float = smp["width"] if not smp.is_empty() else 9.0
 		var lane := StuntTrack.lane_width(w)
 		if _endless and track.autostrada:
-			lane = hwy_lane_off(0)          # prawy pas autostrady, nie pas awaryjny
+			lane = hwy_lane_bridge(0, dd)   # prawy pas autostrady, nie pas awaryjny
 		xf.origin += xf.basis.x * lane + xf.basis.y * 0.9
 		# Bryła auta 0,25-1,65 m nad jezdnią - jezdnia sama się nie liczy.
 		q.transform = Transform3D(xf.basis, xf.origin + xf.basis.y * 0.25)
@@ -3275,9 +3394,12 @@ func _restart_section() -> void:
 
 
 ## Boty w odcinku: ten sam rozkład przy każdej próbie (ziarno = numer
-## odcinka), pierwszy po 6 s.
+## odcinka), pierwszy po 6 s. Losowość waśni też od odcinka (FeudDirector:
+## "powtarzalność odcinka - jak _bot_rng"; bez tego testy z botami bywały
+## niepowtarzalne).
 func _reset_bot_pattern(section: int) -> void:
 	_bot_rng.seed = section * 7919 + 17
+	feud.rng.seed = section * 7919 + 29
 	_bot_timer = 6.0
 
 
@@ -3435,6 +3557,8 @@ func _update_env(s: Dictionary) -> void:
 	var roof := bool(s.get("roof", false))
 	if roof and not _was_roof:
 		Perf.mark("tunnel_enter")
+	if _was_roof and not roof:
+		_glare_check()
 	_was_roof = roof
 	_env.set_env(roof, _rain_target)
 	var space := car.get_world_3d().direct_space_state
@@ -3448,6 +3572,41 @@ func _update_env(s: Dictionary) -> void:
 		var hit := space.intersect_ray(q)
 		d.append(from.distance_to(hit["position"]) if hit else 60.0)
 	_env.set_walls(d[0], d[1])
+
+
+## Olśnienie na wylocie tunelu z pułapką 1 (glare): ekspozycja tonemapu
+## skacze i opada w GLARE_TIME s - oko przyzwyczajone do tunelu. Jedna
+## liczba w Environment na klatkę (tani efekt, także na Queście).
+const GLARE_TIME := 1.6
+const GLARE_GAIN := 1.4                  # ekspozycja x (1 + tyle) na początku
+var _glare_t := 0.0
+var _glare_base := -1.0
+
+
+func _glare_check() -> void:
+	var tp: TrapPlan = track.get("traps") if _endless else null
+	if tp == null:
+		return
+	for tr in tp.traps(_last_safe_dist - 60.0, _last_safe_dist + 60.0):
+		if int(tr["trap"]) == 1 and bool(tr.get("glare", false)) \
+				and absf(float(tr["d"]) - _last_safe_dist) < 60.0:
+			_glare_t = GLARE_TIME
+
+
+func _update_glare(delta: float) -> void:
+	if _glare_t <= 0.0 and _glare_base < 0.0:
+		return
+	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if we == null or we.environment == null:
+		_glare_t = 0.0
+		return
+	if _glare_base < 0.0:
+		_glare_base = we.environment.tonemap_exposure
+	_glare_t = maxf(_glare_t - delta, 0.0)
+	var k := _glare_t / GLARE_TIME
+	we.environment.tonemap_exposure = _glare_base * (1.0 + GLARE_GAIN * k * k)
+	if _glare_t <= 0.0:
+		_glare_base = -1.0
 
 
 ## Wydajność do logu co 5 s (na goglach: ./quest.sh log) - po tym
@@ -3602,7 +3761,7 @@ func _update_oncoming(delta: float) -> void:
 				# ostatniej osi, nie staje na pasie (przegląd 516a1bb).
 				c.global_position += -c.global_basis.z * o.v * delta
 			continue
-		c.global_transform = _wrong_way_pose(rail[0], c.wheel_radius) if o.wrong_way \
+		c.global_transform = _wrong_way_pose(rail[0], c.wheel_radius, NAN, d2) if o.wrong_way \
 				else _oncoming_pose(rail[0], rail[1], o.lane, c.wheel_radius)
 		# Roboty (etap 2b): przejazd przez pas rozdziału na nasz lewy pas.
 		if not o.wrong_way and track.sections:
@@ -3865,9 +4024,12 @@ func _update_traffic(delta: float) -> void:
 			pos = _oncoming_xf(d, float(lane)).origin
 		else:
 			var xf: Transform3D = track.transform_at_distance(d)
-			pos = xf.origin + xf.basis.x * hwy_lane_off(lane)
+			pos = xf.origin + xf.basis.x * hwy_lane_bridge(lane, d)
 		if TrafficZone.visible(head, hf, cf, pos):
 			continue                       # spróbuje przy następnym kroku
+		# Korek za szczytem (pułapka 6): nie w korku i nie tuż przed nim.
+		if not sp["oncoming"] and segments and segments.jam_blocks(d):
+			continue
 		# Fizyczny odstęp od innych aut (TrafficZone sprawdza tylko numer
 		# pasa; auto doganiające 250-300 m za graczem pojawiało się na
 		# innym albo tuż za nim przy 150 km/h - obroty i wraki,
@@ -3932,11 +4094,14 @@ func _oncoming_xf(d: float, lane: float, wheel_r := 0.33) -> Transform3D:
 			14.8 if smp.is_empty() else float(smp["width"]), lane, wheel_r)
 
 
-## Kierowca pod prąd: nasza jezdnia, lewy pas, przodem do gracza.
-func _wrong_way_pose(xf: Transform3D, wheel_r: float, x := NAN) -> Transform3D:
+## Kierowca pod prąd: nasza jezdnia, lewy pas, przodem do gracza. d - miejsce
+## na trasie (wąski most: węższy pas, nie w balustradzie); x - jawna oś.
+func _wrong_way_pose(xf: Transform3D, wheel_r: float, x := NAN, d := NAN) -> Transform3D:
 	var p := _oncoming_pose(xf, 14.8, 0.0, wheel_r)
 	var b := xf.basis.rotated(xf.basis.y, PI)
-	var o := xf.origin + xf.basis.x * (hwy_lane_off(1) if is_nan(x) else x)
+	if is_nan(x):
+		x = hwy_lane_off(1) if is_nan(d) else hwy_lane_bridge(1, d)
+	var o := xf.origin + xf.basis.x * x
 	# Wysokość jak auta z naprzeciwka (koła na jezdni): z ich pozy.
 	return Transform3D(b, o + xf.basis.y * (p.origin - xf.origin).dot(xf.basis.y))
 

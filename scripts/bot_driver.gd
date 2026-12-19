@@ -223,6 +223,9 @@ func _drive_step(delta: float) -> void:
 	_win_hint = bi
 	var best: Dictionary = _window[bi]
 	dist = float(best["dist"])
+	# Boczny wiatr (pułapka 11): ta sama jawna siła co u gracza.
+	if main and main._endless:
+		main.car_wind(car, dist, best["right"])
 
 	_check_overtake(best, best["right"])
 	_score_step(delta, best)
@@ -268,6 +271,17 @@ func _drive_step(delta: float) -> void:
 		target_kmh = minf(target_kmh, maxf(v_ok, 0.0) * 3.6)
 	_aggr = 1.0
 	var extremist := persona == "extremist" and brain != null
+	# Niski wiadukt (pułapka 7): spokojny kierowca wysokiego auta zna B-16 -
+	# zwalnia i staje na poboczu przed belką. Furiat jedzie dalej (pułapka).
+	# Postój w kolejce: każdy wysoki ma swoje miejsce (_low_slot), a za autem
+	# stojącym na poboczu staje jak za przeszkodą (_lead_gap) - bez najazdu.
+	var low_stop := false
+	if rage < 0.05 and not extremist_persona() and _update_low(delta):
+		var ks := maxf(_low_stop_d() - dist, 0.0)
+		target_kmh = minf(target_kmh, sqrt(2.0 * LOW_DECEL * ks) * 3.6)
+		if ks < LOW_SHOULDER:
+			target_off = _x_shoulder_off()
+		low_stop = ks < 3.0 or (ks < LOW_SHOULDER and _lead_gap < 15.0 and _lead_v < 0.5)
 	if extremist:
 		_x_out = _extremist_step(delta, best, right)
 		var ln := int(_x_out["lane"])
@@ -325,8 +339,25 @@ func _drive_step(delta: float) -> void:
 		_tgt_off_s = move_toward(_tgt_off_s, target_off,
 				(ExtremistBrain.LAT_RATE if extremist else LAT_RATE) * delta)
 
+	# Błąd kursu w poziomie auta (rzut na płaszczyznę prostopadłą do "góry"
+	# auta, jak krzywizna niżej): pełny kąt 3D zawierał różnicę pochylenia
+	# auta i toru (ugięcie zawieszenia), a z osi brał tylko znak - na prostej
+	# skakał ±0,23° co krok (przegląd PR #116).
+	var up := car.global_basis.y
 	var fwd := -car.global_basis.z
-	var head_err := fwd.signed_angle_to(best["fwd"], car.global_basis.y)
+	var tf := best["fwd"] as Vector3
+	tf -= up * tf.dot(up)
+	var head_err := fwd.signed_angle_to(tf, up) if tf.length_squared() > 1e-4 else 0.0
+	# Do toru liczy się kierunek jazdy, nie osi nadwozia: w łuku nadwozie
+	# stoi o kąt znoszenia (β ~1°) do środka, a człon kursu z osi nadwozia
+	# kontrował wtedy skręt - spokojny przy limicie zostawał 1,5 m na
+	# zewnątrz pasa na łuku pułapki R 245 (trap_drive_test -- luk). Kierowca
+	# patrzy, dokąd jedzie. Tylko w szybkiej jeździe (przy wolnej kierunek
+	# prędkości jest niepewny); odwrócenie i ekstremista - z osi nadwozia.
+	var course_err := head_err
+	var vh := car.linear_velocity - up * car.linear_velocity.dot(up)
+	if vh.length_squared() > 64.0 and car.speed > 8.0 and tf.length_squared() > 1e-4:
+		course_err = vh.signed_angle_to(tf, up)
 	# Człon toru: wzmocnienie maleje z prędkością (ten sam błąd w metrach to
 	# przy 100 km/h wielokrotnie większe przyspieszenie boczne niż przy 30)
 	# i nie przekracza LAT_GRIP przyczepności - kąt kinematyczny δ = L·a/v².
@@ -340,15 +371,33 @@ func _drive_step(delta: float) -> void:
 		var lg := ExtremistBrain.LAT_GRIP if extremist else LAT_GRIP
 		var lat_max := clampf(atan(lg * grip * 9.8 * car._wheelbase / (v * v)) / deg_to_rad(full), 0.05, 1.0)
 		lat = clampf(lat, -lat_max, lat_max)
-	car.steer = clampf(lat - head_err * 2.5, -1.0, 1.0) \
+	var ahead_i := mini(_win_hint + 5, _window.size() - 1)
+	var f1: Vector3 = _window[ahead_i]["fwd"]
+	var span := maxf(float(_window[ahead_i]["dist"]) - dist, 1.0)
+	# Kąt w poziomie (rzut na płaszczyznę prostopadłą do "góry" auta):
+	# signed_angle_to daje pełny kąt 3D, a z osi tylko znak - na grzbiecie,
+	# w dołku i na krawędzi rampy pochylenie dawało impulsy skrętu
+	# o losowym znaku (przegląd PR #116).
+	var a0 := best["fwd"] as Vector3
+	a0 -= up * a0.dot(up)
+	var a1 := f1 - up * f1.dot(up)
+	var curve := 0.0
+	if a0.length_squared() > 1e-4 and a1.length_squared() > 1e-4:
+		curve = a0.signed_angle_to(a1, up) / span
+	# Krzywizna toru wprost (kąt kinematyczny L/R): bez niej łuk trzymał
+	# tylko błąd kursu i położenia - na łuku pułapki R 245 przy 133 km/h bot
+	# odjeżdżał 2,9 m na zewnątrz, aż na krawędź (trap_drive_test -- luk).
+	var ff := 0.0
+	if v > 8.0:
+		var full_ff := car.max_steer_deg
+		if car.steer_assist:
+			full_ff = lerpf(car.max_steer_deg, car.high_speed_steer_deg, clampf(v / car.steer_assist_speed, 0.0, 1.0))
+		ff = -atan(car._wheelbase * curve) / deg_to_rad(full_ff)
+	car.steer = clampf(lat - course_err * 2.5 + ff, -1.0, 1.0) \
 			if car.wheels_on_ground > 0 else 0.0
 	if extremist and car.wheels_on_ground > 0:
 		# 250-300 km/h: sterowanie botów (stałe wzmocnienia) zjeżdżało na
 		# barierę - model rowerowy z tłumieniem (PathSteer) i krzywizną toru.
-		var ahead_i := mini(_win_hint + 5, _window.size() - 1)
-		var f1: Vector3 = _window[ahead_i]["fwd"]
-		var span := maxf(float(_window[ahead_i]["dist"]) - dist, 1.0)
-		var curve := (best["fwd"] as Vector3).signed_angle_to(f1, car.global_basis.y) / span
 		car.steer = PathSteer.steer(car, offset - _tgt_off_s, head_err, curve)
 	car.throttle = 1.0 if kmh < target_kmh - 1.0 else (0.3 if kmh < target_kmh + 2.0 else 0.0)
 	if _aggr < 1.0 and rage > 0.05:
@@ -363,6 +412,18 @@ func _drive_step(delta: float) -> void:
 		# Ekstremista: gaz i hamulec tylko z mózgu (nigdy przed autami).
 		car.throttle = float(_x_out["throttle"])
 		car.brake = float(_x_out["brake"])
+	# Postój jak kierowca: hamulec do zatrzymania, potem ręczny i noga
+	# z hamulca (automat wrzuca wsteczny po 0,35 s hamulca na postoju -
+	# hamulec ruszałby wtedy auto do tyłu).
+	if low_stop:
+		car.throttle = 0.0
+		var parked := absf(car.speed) < 0.5
+		car.brake = 0.0 if parked else 1.0
+		car.handbrake = 1.0 if parked else 0.0
+		_low_hb = true
+	elif _low_hb:
+		car.handbrake = 0.0
+		_low_hb = false
 
 	# Utknięcie: stoi z gazem albo jest odwrócony (> 100° od kierunku drogi).
 	var backwards := absf(head_err) > deg_to_rad(100.0)
@@ -654,15 +715,28 @@ func _update_rail(delta: float) -> bool:
 	elif rage > 0.05 and player and not _foe_valid():
 		# Szał bez żetonu: pościg poza wzrokiem - dogania gracza od tyłu.
 		v_goal = clampf(player.speed + (12.0 if dist < float(main._last_safe_dist) else -5.0), 10.0, 70.0)
+	var low := _update_low(delta) and rage < 0.05 and persona != "extremist"
+	var ks := maxf(_low_stop_d() - dist, 0.0) if low else INF
+	if low:
+		v_goal = minf(v_goal, sqrt(2.0 * LOW_DECEL * ks))
 	_rail_v = move_toward(_rail_v, v_goal, 5.0 * delta)
+	var d_prev := dist
 	dist += _rail_v * delta
+	if d_prev <= _low_hit - LOW_HIT_BACK and dist > _low_hit - LOW_HIT_BACK:
+		# Wysoki na szynie (bez kolizji) dojechał do belki - furiat albo
+		# za późno zauważony. Fizyki tu nie włączamy (poza budżetem Questa,
+		# kawałek bez gracza bywa bez kolizji): rozbija się o pomost -
+		# main usuwa go poza wzrokiem, w zasięgu wzroku wybuch (low_crash).
+		dist = _low_hit - LOW_HIT_BACK
+		_rail_v = 0.0
+		low_crash = true
 	var xf: Transform3D = track.transform_at_distance(dist)
 	var lane := clampf(_lane_off, -float(smp2["width"]) * 0.5 + 1.0, float(smp2["width"]) * 0.5 - 1.0)
 	if main._endless and main.track.autostrada and main.track.sections:
 		# Na szynie też po otwartych pasach przekroju (płynnie, 3 m/s w bok;
 		# także ekstremista - zna otwarte pasy, decyzja użytkownika 2026-11-14).
 		_update_slow_lane(float(smp2["limit"]), dist + 60.0, _rail_v)
-		_lane_off = move_toward(_lane_off, _lane_x(dist + 60.0), 3.0 * delta)
+		_lane_off = move_toward(_lane_off, _x_shoulder_off() if ks < LOW_SHOULDER else _lane_x(dist + 60.0), 3.0 * delta)
 		lane = _lane_off
 	car.global_transform = Transform3D(xf.basis, xf.origin + xf.basis.x * lane + xf.basis.y * 0.62)
 	return true
@@ -784,8 +858,9 @@ func _extremist_step(delta: float, best: Dictionary, right: Vector3) -> Dictiona
 		var lanes := [{"gap": INF, "v": 0.0}, {"gap": INF, "v": 0.0}]
 		var shoulder := {"gap": INF, "v": 0.0}
 		var others: Array = [main.car] + main._bots
-		var mid: float = (main.hwy_lane_off(0) + main.hwy_lane_off(1)) * 0.5
-		var sh_edge: float = main.hwy_lane_off(0) + HighwayGenerator.LANE_W * 0.5
+		var x0: float = main.hwy_lane_bridge(0, dist)
+		var mid: float = (x0 + main.hwy_lane_bridge(1, dist)) * 0.5
+		var sh_edge: float = x0 + HighwayGenerator.LANE_W * 0.5
 		for o in others:
 			if o == car or not is_instance_valid(o):
 				continue
@@ -814,6 +889,12 @@ func _extremist_step(delta: float, best: Dictionary, right: Vector3) -> Dictiona
 			var k := 0.0
 			while k <= 400.0:
 				var la: Dictionary = sp.lanes_at(dist + k)
+				# Wąski most (pułapka 10): oba pasy otwarte (węższe, przesunięte),
+				# pobocza brak - balustrada.
+				if bool(la["narrow"]):
+					sh = {}
+					k += 20.0
+					continue
 				var fwd_x: Array = la["fwd"]
 				for li in range(2):
 					if float(lanes[li]["gap"]) <= k:
@@ -851,8 +932,70 @@ func _extremist_step(delta: float, best: Dictionary, right: Vector3) -> Dictiona
 	return r
 
 
+## Niski wiadukt (pułapka 7) przed autem z wysoką zabudową (StuntCar.cargo_h
+## ponad prześwit z TrapPlan): czoło pomostu w _low_hit, co 0,5 s; _low_d -
+## to samo, o ile da się jeszcze stanąć (> LOW_MIN). Zwraca, czy _low_d jest.
+const LOW_STOP := 40.0                 # postój pierwszego przed czołem [m]
+const LOW_GAP := 15.0                  # odstęp kolejnych miejsc w kolejce [m]
+const LOW_SLOTS := 6                   # miejsc w kolejce (dalej od nowa)
+const LOW_DECEL := 2.5                 # [m/s²]
+const LOW_SHOULDER := 300.0            # zjazd na pobocze od tylu m przed postojem
+const LOW_LOOK := 1000.0
+const LOW_MIN := 20.0
+const LOW_HIT_BACK := 2.5              # środek auta od czoła przy uderzeniu (szyna)
+var _low_d := INF
+var _low_hit := INF
+var _low_t := 0.0
+var _low_hb := false                   # ręczny zaciągnięty przez postój
+## Wysoki na szynie uderzył w pomost (main: zniknięcie albo wybuch).
+var low_crash := false
+## Miejsca w kolejce przed wiaduktem: czoło (int) -> ile aut już je wzięło.
+static var _low_queue := {}
+var _low_slot_at := -1
+var _low_slot := 0
+func _update_low(delta: float) -> bool:
+	_low_t -= delta
+	if _low_t <= 0.0:
+		_low_t = 0.5
+		_low_hit = INF
+		var tp = main.track.get("traps") if car.cargo_h > 0.0 and main and main.track else null
+		if tp != null:
+			for tr in (tp as TrapPlan).traps(dist, dist + LOW_LOOK):
+				if int(tr["trap"]) == 7 and float(tr["d"]) > dist and float(tr["clear"]) < car.cargo_h:
+					_low_hit = minf(_low_hit, float(tr["d"]))
+		_low_d = _low_hit if _low_hit - dist > LOW_MIN else INF
+	return _low_d < INF
+
+
+## Miejsce postoju przed _low_d (dist): pierwszy na LOW_STOP, kolejni co
+## LOW_GAP dalej. Miejsce brane raz na wiadukt - także na szynie, gdzie boty
+## nie widzą się nawzajem i bez tego stanęłyby jeden w drugim.
+func _low_stop_d() -> float:
+	var key := int(_low_d)
+	if key != _low_slot_at:
+		_low_slot_at = key
+		_low_slot = int(_low_queue.get(key, 0)) % LOW_SLOTS
+		_low_queue[key] = int(_low_queue.get(key, 0)) + 1
+	return _low_d - LOW_STOP - LOW_GAP * float(_low_slot)
+
+
+## Spokojny wysoki w kolejce przed niskim wiaduktem: zjeżdża poboczem na
+## swoje miejsce albo już na nim stoi (do LOW_SHOULDER m przed postojem).
+## Taki kierowca nie zaczyna waśni gangów (xr_main._feud_scan): w szale
+## porzucałby postój i bez odstępu (_find_lead) wjeżdżał z miejsca w tył
+## stojącego przed nim w kolejce (trap_drive_test -- wiadukt_niski).
+func low_waiting() -> bool:
+	if rage >= 0.05 or extremist_persona() or _low_d == INF or _low_slot_at != int(_low_d):
+		return false
+	return dist > _low_d - LOW_STOP - LOW_GAP * float(_low_slot) - LOW_SHOULDER
+
+
 ## Oś pobocza (pas awaryjny po prawej) - ostateczność ekstremisty.
 func _x_shoulder_off() -> float:
+	# Wąski most (10) i jego skos: pobocza brak - prawy pas, nie balustrada.
+	var x0: float = main.hwy_lane_bridge(0, dist)
+	if x0 != main.hwy_lane_off(0):
+		return x0
 	return main.hwy_lane_off(0) + (HighwayGenerator.LANE_W + HighwayGenerator.SHOULDER_R) * 0.5
 
 

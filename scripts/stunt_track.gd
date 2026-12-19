@@ -42,13 +42,21 @@ const SURFACES := {
 	# poprzeczne (road.gdshader layout 3) - widoczna z daleka przy 400 km/h
 	# (przegląd renderów 2026-11-10: "wygląda jak zwykła droga").
 	"kicker": {"label": "skocznia", "grip": 1.0},
-	# Plama na jezdni (etap 4, pułapka 12; TrapPlan.PATCH_GRIP wg poziomu):
-	# frezowana, olej, koleiny, żwir - jawnie inna nawierzchnia.
-	"patch0": {"label": "łata", "grip": 0.85},
-	"patch1": {"label": "łata", "grip": 0.75},
-	"patch2": {"label": "łata", "grip": 0.6},
-	"patch3": {"label": "łata", "grip": 0.5},
+	# Plama na jezdni (etap 4, pułapka 12): "patch_<rodzaj><poziom>" - wygląd
+	# z rodzaju (frezowana, olej, koleiny, żwir - zapowiedź mówi prawdę),
+	# przyczepność z poziomu (TrapPlan.PATCH_GRIP; przegląd PR #116).
+	"patch_milled0": {"label": "frezowana", "grip": 0.85}, "patch_milled1": {"label": "frezowana", "grip": 0.75},
+	"patch_milled2": {"label": "frezowana", "grip": 0.6}, "patch_milled3": {"label": "frezowana", "grip": 0.5},
+	"patch_oil0": {"label": "olej", "grip": 0.85}, "patch_oil1": {"label": "olej", "grip": 0.75},
+	"patch_oil2": {"label": "olej", "grip": 0.6}, "patch_oil3": {"label": "olej", "grip": 0.5},
+	"patch_ruts0": {"label": "koleiny", "grip": 0.85}, "patch_ruts1": {"label": "koleiny", "grip": 0.75},
+	"patch_ruts2": {"label": "koleiny", "grip": 0.6}, "patch_ruts3": {"label": "koleiny", "grip": 0.5},
+	"patch_gravel0": {"label": "żwir", "grip": 0.85}, "patch_gravel1": {"label": "żwir", "grip": 0.75},
+	"patch_gravel2": {"label": "żwir", "grip": 0.6}, "patch_gravel3": {"label": "żwir", "grip": 0.5},
 }
+## Wygląd plamy wg rodzaju: [kolor asfaltu, połysk (wetness w road.gdshader)].
+const PATCH_LOOK := {"milled": [Color("#4c4842"), 0.0], "oil": [Color("#1e1c1a"), 0.35],
+		"ruts": [Color("#2c2a28"), 0.15], "gravel": [Color("#5e5548"), 0.0]}
 
 const DEFAULT_TRACK: Array[Dictionary] = [
 	{"len": 60.0, "width": 9.0},
@@ -170,6 +178,7 @@ func _slice() -> bool:
 func build() -> void:
 	_built = false
 	_clear_children()
+	_socks.clear()
 	_sample_path()
 	if _samples.size() < 2:
 		push_warning("StuntTrack: za mało próbek, sprawdź definicję toru.")
@@ -294,13 +303,17 @@ func build() -> void:
 			_build_overpass(float(smp["dist"]) + 50.0)
 	# Ograniczenia prędkości: B-33 przy każdym nowym ograniczeniu, B-34
 	# "koniec ograniczenia" przy powrocie na otwartą drogę (zamiast "100").
-	# A-15 śliska jezdnia przed mokrym fragmentem i lodem.
-	var prev_surf := "dry"
+	# A-15 śliska jezdnia przed mokrym fragmentem i lodem. Plama pułapki 12
+	# ("patch0-3") ma własny znak A-15 z TrapPlan.items w odległości wg
+	# poziomu (drabina zapowiedzi) - drugi znak 30 m przed nią zdradzałby
+	# plamę także na poziomie 3, więc plama liczy się tu jak sucha jezdnia.
+	var prev_slick := false
 	for smp in _samples:
 		var sf: String = smp["surface"]
-		if sf != "dry" and sf != "kicker" and prev_surf == "dry":
+		var slick := sf != "dry" and sf != "kicker" and not sf.begins_with("patch")
+		if slick and not prev_slick:
 			_road_sign(maxf(float(smp["dist"]) - 30.0, float(_samples[0]["dist"]) + 1.0), "slippery")
-		prev_surf = sf
+		prev_slick = slick
 	# Kontynuacja: ograniczenie z końca poprzedniego kawałka (bez zbędnego
 	# znaku na każdym łączeniu odcinków).
 	var prev_lim: float = start_state.get("limit", -1.0)
@@ -652,11 +665,13 @@ func _surface_material(surf: String) -> Material:
 		# Kolory ustalone z użytkownikiem: sucha #404040, mokra #101010,
 		# oblodzona #304070.
 		var colors := {"dry": Color("#404040"), "wet": Color("#101010"), "ice": Color("#304070"),
-				"kicker": Color("#404040"), "patch0": Color("#4c4842"), "patch1": Color("#2c2a28"),
-				"patch2": Color("#1e1c1a"), "patch3": Color("#5e5548")}
-		m.set_shader_parameter("asphalt", colors[surf])
-		if surf == "patch1" or surf == "patch2":
-			m.set_shader_parameter("wetness", 0.35)        # tłusty połysk
+				"kicker": Color("#404040")}
+		if surf.begins_with("patch_"):
+			var look: Array = PATCH_LOOK[surf.substr(6, surf.length() - 7)]
+			m.set_shader_parameter("asphalt", look[0])
+			m.set_shader_parameter("wetness", look[1])     # olej / woda w koleinach: połysk
+		else:
+			m.set_shader_parameter("asphalt", colors[surf])
 		_shared_mats[key] = m
 	return _shared_mats[key]
 
@@ -1101,6 +1116,15 @@ func _road_sign(dist: float, kind: String, value := 0, plate := "", lift := 0.0)
 			if kind == "highway_end":
 				var bar := _sign_box(root, Vector3(0.95, 0.07, 0.01), face + Vector3(0, 0, 0.025), mats["red"])
 				bar.rotation = Vector3(0, 0, -0.75)
+		"B-16":
+			# B-16 zakaz wjazdu pojazdów wyższych niż: biała tarcza, czerwone
+			# obrzeże, liczba (value = dm) między czarnymi grotami (góra, dół).
+			_sign_disc(root, face, 0.38, mats["red"], 0.0)
+			_sign_disc(root, face, 0.30, mats["white"], 0.012)
+			_sign_text(root, "%d,%d m" % [value / 10, value % 10], face + Vector3(0, 0, 0.03), 0.0016, Color.BLACK)
+			for k in [-1.0, 1.0]:
+				_sign_tri(root, face + Vector3(0, 0.2 * k, 0.025), 0.05, mats["black"], 0.0)
+				(root.get_child(root.get_child_count() - 1) as Node3D).rotation = Vector3(0, 0, PI if k > 0.0 else 0.0)
 		"repair":
 			# Znak warsztatu: niebieska tablica, białe pole, klucz.
 			_sign_box(root, Vector3(0.6, 0.85, 0.02), face, _flat_mat("sign_blue", Color(0.05, 0.25, 0.65)))
@@ -1143,6 +1167,19 @@ func _road_sign(dist: float, kind: String, value := 0, plate := "", lift := 0.0)
 					for k in [-1.0, 1.0]:
 						var b := _sign_box(root, Vector3(0.12, 0.035, 0.01), face + Vector3(0.05 * k, -0.05, 0.03), sym)
 						b.rotation = Vector3(0, 0, 0.45 * -k)
+				"A-12c":
+					# Zwężenie dwustronne: krawędzie jezdni z obu stron zbiegają się ku górze.
+					for k in [-1.0, 1.0]:
+						_sign_box(root, Vector3(0.03, 0.09, 0.01), face + Vector3(0.095 * k, -0.15, 0.03), sym)
+						var sl := _sign_box(root, Vector3(0.03, 0.09, 0.01), face + Vector3(0.07 * k, -0.07, 0.03), sym)
+						sl.rotation = Vector3(0, 0, 0.6 * k)
+						_sign_box(root, Vector3(0.03, 0.1, 0.01), face + Vector3(0.045 * k, 0.03, 0.03), sym)
+				"A-19":
+					# Boczny wiatr: rękaw na maszcie, wydęty w prawo.
+					_sign_box(root, Vector3(0.025, 0.3, 0.01), face + Vector3(-0.11, -0.05, 0.03), sym)
+					for k in 3:
+						var sz := 0.075 - 0.015 * float(k)
+						_sign_box(root, Vector3(0.065, sz, 0.01), face + Vector3(-0.06 + 0.068 * float(k), 0.065 - 0.01 * float(k), 0.03), sym)
 				_:
 					_sign_text(root, "!", face + Vector3(0, -0.06, 0.03), 0.006, Color.BLACK)
 	if plate != "":
@@ -2235,8 +2272,14 @@ func _build_highway() -> void:
 		var rh := (r * Vector3(1, 0, 1)).normalized()
 		var hw := float(smp["width"]) * 0.5
 		var mid := c - r * (hw + med * 0.5)               # środek pasa rozdziału
-		var out_r := c + r * (hw + 0.6)                     # bariera prawa
-		var out_l := c - r * (hw + med + 2.0 * hw + 0.6)    # bariera lewa (druga jezdnia)
+		# Wąski most (pułapka 10): bez poboczy balustrada tuż przy pasie
+		# (0,15 m zamiast 0,6 m), także od pasa rozdziału; na skosie płynnie.
+		var narrow: bool = hwy_traps != null and not is_nan(hwy_traps.bridge_w(float(smp["dist"])))
+		var sh := clampf((hw * 2.0 - 2.0 * HighwayGenerator.LANE_W) / (HighwayGenerator.SHOULDER_L + HighwayGenerator.SHOULDER_R), 0.0, 1.0) if narrow else 1.0
+		var gap := 0.15 + 0.45 * sh
+		var gm := lerpf(0.15, med * 0.5, sh)
+		var out_r := c + r * (hw + gap)                     # bariera prawa
+		var out_l := c - r * (hw + med + 2.0 * hw + gap)    # bariera lewa (druga jezdnia)
 		# Teren pod jezdnią (etap 3d: z pochyleniem teren idzie z drogą,
 		# ROAD_Y niżej) - wcześniej zawsze y = 0.
 		var ty: float = c.y - HighwayGenerator.ROAD_Y if hwy_structures and hwy_structures.slopes else 0.0
@@ -2263,6 +2306,9 @@ func _build_highway() -> void:
 			"vl": Vector3(out_l.x, ty - drop, out_l.z) - rh * TERRAIN_STRIP,
 			# Pobocze między jezdnią a barierą.
 			"sr0": c + r * hw + Vector3.DOWN * 0.03, "sl0": c - r * (hw + med + 2.0 * hw) + Vector3.DOWN * 0.03,
+			# Wąski most: balustrady od pasa rozdziału (nasza i druga jezdnia).
+			"nr": narrow, "nl0": c - r * (hw + gm) + Vector3.UP * 0.5, "nl1": c - r * (hw + gm) + Vector3.UP * 0.85,
+			"no0": c - r * (hw + med - gm) + Vector3.UP * 0.5, "no1": c - r * (hw + med - gm) + Vector3.UP * 0.85,
 		}
 		# W zabudowie miasta (tryb Autostrada) zamiast barier energochłonnych,
 		# trawy i nasypu - chodnik z krawężnikiem (HighwayScenery._sidewalks);
@@ -2294,6 +2340,11 @@ func _build_highway() -> void:
 				_quad_facing(metal, none, q["gr0"], p["gr0"], p["gr1"], q["gr1"], rh)
 			_quad_facing(metal, faces, q["gl0"], p["gl0"], p["gl1"], q["gl1"], rh)
 			_quad_facing(metal, none, q["gl0"], p["gl0"], p["gl1"], q["gl1"], -rh)
+			if p["nr"] or q["nr"]:
+				_quad_facing(metal, faces, q["nl0"], p["nl0"], p["nl1"], q["nl1"], rh)
+				_quad_facing(metal, none, q["nl0"], p["nl0"], p["nl1"], q["nl1"], -rh)
+				_quad_facing(metal, faces, q["no0"], p["no0"], p["no1"], q["no1"], -rh)
+				_quad_facing(metal, none, q["no0"], p["no0"], p["no1"], q["no1"], rh)
 			_quad_facing(grass, faces, q["sr0"], p["sr0"], p["er0"], q["er0"], Vector3.UP)
 			# Pod mostem (etap 3a) i estakadą (3e) bez nasypu - pod pomostem
 			# rzeka albo dolina i filary.
@@ -2524,12 +2575,18 @@ func _build_section_items() -> void:
 				_road_sign(d, "slippery")
 			"A-12c", "A-19", "A-30":
 				_road_sign(d, kind)
+			"B-16":
+				_road_sign(d, "B-16", int(round(_low_clear(d + 400.0) * 10.0)))
+			"clearance_bar":
+				_clearance_bar(d)
 			"U-3":
 				_chevron_board(up_xf, x)
 			"windsock":
-				_windsock(up_xf)
+				_windsock(up_xf, d)
+			"hazard_lights":
+				pass                       # miga tył korka (boty, SegmentEvents._update_jams)
 			"patch_milled", "patch_oil", "patch_ruts", "patch_gravel":
-				pass                       # plama to nawierzchnia "patch<poziom>" (generator)
+				pass                       # plama to nawierzchnia "patch_<rodzaj><poziom>" (generator)
 			"tree":
 				# Tylko po prawej: z lewej w 1+1 jest pas rozdziału 3 m z barierą
 				# betonową (drzewa stałyby w niej albo na drugiej jezdni).
@@ -2574,6 +2631,55 @@ func _tree_alley(xfs: Array[Transform3D]) -> void:
 	_collision_body("TreeTrunks", faces, "rock", 0.55)
 
 
+## Prześwit niskiego wiaduktu (pułapka 7) najbliżej przed d (do 400 m)
+## albo 0.
+func _low_clear(d: float) -> float:
+	if hwy_traps == null:
+		return 0.0
+	for tr in hwy_traps.traps(d - 400.0, d):
+		if int(tr["trap"]) == 7 and float(tr["d"]) <= d + 1.0 and float(tr["d"]) > d - 400.0:
+			return float(tr["clear"])
+	return 0.0
+
+
+## Belka z wysokością (pułapka 7, zapowiedź naturalna): żółto-czarne pasy
+## na czole pomostu wiaduktu nad naszą jezdnią i tablica z prześwitem.
+## Czoło pomostu = początek strefy (d); pomost leży poziomo na prześwicie.
+func _clearance_bar(d: float) -> void:
+	var clear := _low_clear(d)
+	if clear <= 0.0:
+		return
+	var root := _node_at("ClearanceBar", d)
+	root.set_meta("clear", clear)
+	var fwd_h := (-root.basis.z * Vector3(1, 0, 1)).normalized()
+	root.basis = Basis.looking_at(fwd_h, Vector3.UP)
+	var w := float(_sample_near(d)["width"])
+	var mats := _sign_mats()
+	# Żółta listwa na całą szerokość jezdni (1,2 m wysokości pomostu) i czarne
+	# skośne pasy co 1,2 m - pasy w jednej siatce (SurfaceTool): 2 wywołania
+	# rysowania na wiadukt, nie ~20.
+	var plate := _sign_box(root, Vector3(w, 1.1, 0.02), Vector3(0.0, clear + 0.6, 0.02), mats["yellow"])
+	plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.42, 1.0, 0.01)
+	var n := int((w - 1.1) / 1.2) + 1        # skos nie wystaje za listwę
+	for i in n:
+		var x := -w * 0.5 + 0.6 + 1.2 * float(i)
+		st.append_from(bm, 0, Transform3D(Basis(Vector3.BACK, 0.6), Vector3(x, clear + 0.6, 0.035)))
+	st.set_material(mats["black"])
+	var stripes := MeshInstance3D.new()
+	stripes.mesh = st.commit()
+	stripes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(stripes)
+	# Tablica z prześwitem nad prawym pasem (jak B-16, tylko liczba).
+	var px := w * 0.25
+	_sign_box(root, Vector3(1.3, 0.5, 0.02), Vector3(px, clear + 0.6, 0.05), mats["white"])
+	_sign_text(root, "%d,%d m" % [int(round(clear * 10.0)) / 10, int(round(clear * 10.0)) % 10],
+			Vector3(px, clear + 0.6, 0.07), 0.004, Color.BLACK)
+
+
 ## Czy w d stoi aleja drzew (pułapka 9) - wtedy bez barierki po prawej.
 func _tree_trap_at(d: float) -> bool:
 	if hwy_traps == null:
@@ -2602,8 +2708,11 @@ func _chevron_board(xf: Transform3D, x: float) -> void:
 
 
 ## Rękaw wiatrowy (pułapka 11, zapowiedź naturalna): maszt 5 m, pomarańczowo-
-## biały stożek. Wychylenie wg porywu - etap 4 po decyzji o wietrze.
-func _windsock(xf: Transform3D) -> void:
+## biały stożek na przegubie; windsocks_step wychyla go wg porywu.
+var _socks: Array = []                 # [przegub, d porywu, pułapka 11]
+
+
+func _windsock(xf: Transform3D, d: float) -> void:
 	var root := Node3D.new()
 	root.name = "Windsock"
 	root.transform = xf
@@ -2616,11 +2725,33 @@ func _windsock(xf: Transform3D) -> void:
 	c.radial_segments = 8
 	c.rings = 1
 	c.material = _flat_mat("windsock", Color(1.0, 0.45, 0.1), 0.7)
+	var pivot := Node3D.new()
+	pivot.name = "SockPivot"
+	pivot.position = Vector3(0, 4.8, 0)
+	root.add_child(pivot)
 	var mi := MeshInstance3D.new()
 	mi.name = "Sock"
 	mi.mesh = c
-	mi.transform = Transform3D(Basis(Vector3.FORWARD, PI * 0.5), Vector3(0.75, 4.8, 0))
-	root.add_child(mi)
+	mi.transform = Transform3D(Basis(Vector3.FORWARD, PI * 0.5), Vector3(0.75, 0, 0))
+	pivot.add_child(mi)
+	var tr: Dictionary = hwy_traps.gust_zone(d) if hwy_traps else {}
+	if tr.is_empty():
+		return
+	# Rękaw na brzegu strefy pokazuje poryw z jej wnętrza (gust_in łagodzi
+	# 100 m przy brzegach - pierwszy rękaw wisiałby zawsze).
+	var mid := (float(tr["d"]) + float(tr["end"])) * 0.5
+	var gd := clampf(d, minf(float(tr["d"]) + 100.0, mid), maxf(float(tr["end"]) - 100.0, mid))
+	_socks.append([pivot, gd, tr])
+	windsocks_step(0.0)
+
+
+## Wychylenie rękawów: z wiatrem w stronę porywu (+ w prawo drogi), przy
+## ~8 m/s poziomo, przy ciszy zwisa. Tylko blisko gracza (xr_main).
+func windsocks_step(t: float) -> void:
+	for s in _socks:
+		var g := TrapPlan.gust_in(s[2], s[1], t)
+		var droop := 1.3 * (1.0 - clampf(absf(g) / 8.0, 0.0, 1.0))
+		(s[0] as Node3D).basis = Basis(Vector3.UP, 0.0 if g >= 0.0 else PI) * Basis(Vector3.BACK, -droop)
 
 
 func _mm(n: String, mesh: Mesh, xfs: Array[Transform3D]) -> MultiMeshInstance3D:

@@ -20,6 +20,8 @@ class_name ScoreKeeper
 ##   - bot zgubiony 700 m za      → close_chase(id, "lost", now, kmh)
 ##   - szał wygasł                → close_chase(id, "calmed", now, kmh)
 ##   - wybuch bota                → close_chase(id, "wreck", now, kmh)
+##   - wybuch w pułapce w zasięgu wzroku gracza (niski wiadukt) → close_chase(id, "trap", ...)
+##     - płaci jak "wreck" po kontakcie (zlecenie etap4-pulapki pkt 5)
 ##   - inne (pit, wmanewrowanie, skok, formacja) → award(kind, id, now, kmh)
 ##   - sztuczka (StuntTracker)    → award_free(kind, pts, now, label)
 ##   - nowy odcinek               → new_section()
@@ -155,7 +157,7 @@ func damage_dealt(id: int, d_structure: float, now: float, kmh: float) -> Array:
 	return [_pay("damage", pts, n)]
 
 
-## Koniec pościgu: "lost", "calmed" albo "wreck". Usuwa kartę.
+## Koniec pościgu: "lost", "calmed", "wreck" albo "trap". Usuwa kartę.
 func close_chase(id: int, reason: String, now: float, kmh: float) -> Array:
 	var c: Dictionary = chases.get(id, {})
 	if c.is_empty():
@@ -172,6 +174,8 @@ func close_chase(id: int, reason: String, now: float, kmh: float) -> Array:
 				out = award("wreck", id, now, kmh)
 			elif now - float(c["last_dodge_t"]) <= BLAME_TIME:
 				out = award("outmaneuver", id, now, kmh)
+		"trap":
+			out = award("wreck", id, now, kmh)
 	chases.erase(id)
 	_section_chases += 1
 	return out

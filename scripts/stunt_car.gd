@@ -178,6 +178,17 @@ const SPOILERS := {
 	"large": {"cla": 1.1, "cda": 0.08},
 }
 const AIR_RHO := 1.225
+## Boczny wiatr (pułapka 11, jawna siła - decyzja użytkownika 2026-11-17):
+## F = ½·ρ·Cd_bok·A_bok·w², w = składowa wiatru w poprzek auta, w środku
+## bocznej powierzchni (nad środkiem masy - mały moment przechylający).
+## wind [m/s, świat] ustawia co krok xr_main.car_wind (gracz i boty z fizyką).
+const SIDE_CD := 0.9
+var wind := Vector3.ZERO
+var wind_force := Vector3.ZERO         # ostatnio przyłożona siła [N] (test)
+var wind_zone := {}                    # pułapka 11 w pobliżu (xr_main.car_wind)
+var wind_zone_d := -INF                # dystans ostatniego szukania strefy
+var _side_area := 4.2                  # [m²] z pudeł kolizji i kół
+var _side_centre := Vector3.ZERO       # środek boku w układzie auta
 @export var spoiler: String = "none"
 var _spoiler_nodes := {}
 var _extra_mass := 0.0
@@ -518,6 +529,7 @@ func _ready() -> void:
 
 	engine_rpm = idle_rpm
 	_build_body()
+	_update_side_area()
 
 	# Bot (puste, zdalnie sterowane auto): bez zegarów i bez dźwięku -
 	# każdy bot to pełna fizyka auta, oszczędzamy, gdzie się da.
@@ -642,6 +654,41 @@ func set_high_beam(t: float) -> void:
 			_beam_stars.append(mi)
 	for mi in _beam_stars:
 		mi.visible = t > 0.0
+
+
+## Światła awaryjne (bot w korku za szczytem, pułapka 6): pomarańczowe
+## "gwiazdki" w tylnych narożnikach jak BEAM_STAR - nieoświetlane quady,
+## mruganie robi wołający (on/off), zapis tylko przy zmianie. Siatka
+## z materiałem wspólna dla wszystkich aut (jeden zasób, batching).
+static var _hazard_quad: QuadMesh
+var _hazard_stars: Array[MeshInstance3D] = []
+var _hazard_on := false
+func set_hazard(on: bool) -> void:
+	if on == _hazard_on:
+		return
+	_hazard_on = on
+	if _hazard_stars.is_empty() and on:
+		if _hazard_quad == null:
+			var mat := StandardMaterial3D.new()
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			mat.albedo_color = Color(1.0, 0.55, 0.05, 1.0)
+			_hazard_quad = QuadMesh.new()
+			_hazard_quad.size = Vector2(0.7, 0.7)
+			_hazard_quad.material = mat
+		var hw := absf(wheels[0].mount.x - wheels[1].mount.x) * 0.5 if wheels.size() > 1 else 0.7
+		var zr := (maxf(wheels[2].mount.z, wheels[3].mount.z) if wheels.size() > 3 else 1.3) + 0.9
+		for sx in [-1.0, 1.0]:
+			var mi := MeshInstance3D.new()
+			mi.mesh = _hazard_quad
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.position = Vector3(sx * hw * 0.9, 0.15, zr)
+			add_child(mi)
+			_hazard_stars.append(mi)
+	for mi in _hazard_stars:
+		mi.visible = on
 
 
 ## Ustawia rodzaj napędu i moc maksymalną [kW]. Krzywa momentu jest
@@ -822,6 +869,24 @@ func set_spoiler(kind: String) -> void:
 	spoiler = kind
 	for k in _spoiler_nodes:
 		(_spoiler_nodes[k] as Node3D).visible = k == kind and style == "sedan"
+
+
+## Bok auta dla wiatru: boki pudeł kolizji (nadwozie, kabina) i dwóch kół;
+## środek ze środka pudeł (nieco nad środkiem masy).
+func _update_side_area() -> void:
+	var a := 0.0
+	var c := Vector3.ZERO
+	for n in ["BodyShape", "CabinShape"]:
+		var cs := get_node_or_null(n) as CollisionShape3D
+		if cs == null or cs.disabled or not (cs.shape is BoxShape3D):
+			continue
+		var sz := (cs.shape as BoxShape3D).size
+		a += sz.y * sz.z
+		c += cs.position * sz.y * sz.z
+	if a > 0.0:
+		c /= a
+	_side_centre = Vector3(0.0, c.y, c.z)
+	_side_area = a + 2.0 * PI * wheel_radius * wheel_radius
 
 
 # --------------------------------------------------------------------------
@@ -1074,6 +1139,14 @@ func _physics_step(delta: float) -> void:
 			var vf := linear_velocity.dot(fwd)
 			var rear_axle := (wheels[2].mount + wheels[3].mount) * 0.5
 			apply_force(-up * 0.5 * AIR_RHO * sp["cla"] * vf * vf, xf.basis * rear_axle)
+
+	# --- 7. boczny wiatr ---
+	if wind != Vector3.ZERO:
+		var wl := wind.dot(right)
+		wind_force = right * (0.5 * AIR_RHO * SIDE_CD * _side_area * wl * absf(wl))
+		apply_force(wind_force, xf.basis * _side_centre)
+	else:
+		wind_force = Vector3.ZERO
 
 	_update_engine_rpm(delta)
 	abs_active = _abs_hit
@@ -3170,6 +3243,7 @@ func set_body_model(kind: String) -> void:
 	bs.position = bb[1]
 	(cs.shape as BoxShape3D).size = cb[0]
 	cs.position = cb[1]
+	_update_side_area()
 	# Fotel i to, co stoi przed nim (zegary, napis na desce).
 	seat.position = g["seat"] if concept else _sedan["seat"]
 	cockpit_offset = seat.position - _sedan["seat"]
@@ -3402,6 +3476,7 @@ func apply_style(name_s: String) -> void:
 	cs.position = cb[1]
 	# Kabriolet bez dachu - bez bryły kabiny (dachowanie kończy się gorzej).
 	cs.disabled = not sedan and name_s == "kabriolet"
+	_update_side_area()
 	if not is_bot:
 		seat.position = _sedan["seat"] if sedan else st["seat"]
 		cockpit_offset = seat.position - _sedan["seat"]
@@ -3545,3 +3620,56 @@ func _style_visuals(on: bool) -> void:
 		w.node.add_child(wm)
 		_style_wheels.append(wm)
 	set_paint(_paint_color)
+
+
+# --------------------------------------------------------------------------
+# Wysoka zabudowa (pułapka 7, niski wiadukt; decyzja użytkownika 2026-11-17)
+# --------------------------------------------------------------------------
+
+## Wysokość auta nad jezdnią [m] z zabudową (skrzynia na furgonie bota) albo
+## 0 = bez. Skrzynia ma kolizję - za niski wiadukt zatrzymuje ją fizyka.
+var cargo_h := 0.0
+var _cargo: MeshInstance3D
+var _cargo_shape: CollisionShape3D
+static var _cargo_mat: StandardMaterial3D
+## Jezdnia w układzie auta przy postoju (ugięcie ~0,3 skoku; sprawdzone
+## w trap_drive_test -- wiadukt_niski: wierzch skrzyni względem jezdni).
+const CARGO_SAG := 0.3
+
+
+## Skrzynia ładunkowa od dachu kabiny do `h` m nad jezdnią, od fotela do
+## tyłu bryły (lekka - aluminiowa, masa i środek masy bez zmian). 0 zdejmuje.
+func set_cargo(h: float) -> void:
+	cargo_h = h if h > 0.0 and style != "sedan" else 0.0
+	if cargo_h <= 0.0:
+		if _cargo:
+			_cargo.visible = false
+			_cargo_shape.disabled = true
+		return
+	if _cargo == null:
+		_cargo = MeshInstance3D.new()
+		_cargo.name = "Cargo"
+		_cargo.mesh = BoxMesh.new()
+		if _cargo_mat == null:
+			_cargo_mat = StandardMaterial3D.new()
+			_cargo_mat.albedo_color = Color(0.86, 0.87, 0.85)
+			_cargo_mat.roughness = 0.6
+		_cargo.material_override = _cargo_mat
+		add_child(_cargo)
+		_cargo_shape = CollisionShape3D.new()
+		_cargo_shape.name = "CargoShape"
+		_cargo_shape.shape = BoxShape3D.new()
+		add_child(_cargo_shape)
+	var a: AABB = (_style_data(style)["body"] as Mesh).get_aabb()
+	var road := -(rest_length * (1.0 - CARGO_SAG) + wheel_radius)
+	var y0 := a.end.y - 0.35
+	var y1 := maxf(road + cargo_h, y0 + 0.3)
+	var z0 := float((CarStyles.STYLES[style]["seat"] as Vector3).z) + 0.5
+	var size := Vector3(a.size.x * 1.02, y1 - y0, a.end.z - z0)
+	var pos := Vector3(0.0, (y0 + y1) * 0.5, (z0 + a.end.z) * 0.5)
+	(_cargo.mesh as BoxMesh).size = size
+	_cargo.position = pos
+	_cargo.visible = true
+	(_cargo_shape.shape as BoxShape3D).size = size
+	_cargo_shape.position = pos
+	_cargo_shape.disabled = false
