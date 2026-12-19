@@ -29,6 +29,10 @@ var _from: Array[Transform3D] = [Transform3D(), Transform3D()]
 var _s := PackedFloat32Array([1.0, 1.0])       # postęp przejścia 0..1
 var _rim: Array[Transform3D] = [Transform3D(), Transform3D()]
 var _started := false
+## Promień osi rurki zależny od kąta (StuntCar.steering_rim_radii; pusta
+## = wieniec okrągły, promień z argumentu step). Concept ma wieniec
+## w kształcie litery D.
+var radii := PackedFloat32Array()
 
 
 ## ctrl: pozy kontrolerów [lewa, prawa]; grip: trzyma (ten sam próg co
@@ -72,9 +76,20 @@ func step(ctrl: Array[Transform3D], grip_l: bool, grip_r: bool, center: Vector3,
 			var y := ax.cross(e)
 			# Jak hands_shot na 3:00 / 9:00: prawa X = e, lewa X = -e;
 			# Z kontrolera = oś kolumny (nadgarstek do kierowcy).
-			_rim[k] = Transform3D(Basis(e, y, ax) if k == 1 else Basis(-e, -y, ax), center + e * radius)
+			var rad := radius if radii.is_empty() else radius_at(_phi[k])
+			_rim[k] = Transform3D(Basis(e, y, ax) if k == 1 else Basis(-e, -y, ax), center + e * rad)
 		_s[k] = minf(_s[k] + delta / BLEND_TIME, 1.0)
 		pose[k] = pose_for(k, ctrl[k])
+
+
+## Promień z tablicy radii dla kąta phi w układzie wieńca bez obrotu
+## (wycinek k: od -PI + k*TAU/N), liniowo między środkami wycinków.
+func radius_at(phi: float) -> float:
+	var n := radii.size()
+	var x := wrapf(phi + PI, 0.0, TAU) / TAU * n - 0.5
+	var i0 := floori(x)
+	var t := x - i0
+	return lerpf(radii[posmod(i0, n)], radii[posmod(i0 + 1, n)], t)
 
 
 ## Wyświetlana poza dłoni k dla bieżącej pozy kontrolera (rysowanie
@@ -91,8 +106,12 @@ func on_controller(k: int) -> bool:
 	return not held[k] and _s[k] >= 1.0
 
 
-## Puszczenie wszystkiego bez przejścia (odrodzenie, zmiana auta, powtórka).
-## Ręka nadal z gripem złapie wieniec od nowa w następnym kroku.
+## Puszczenie wszystkiego bez przejścia - woła to xr_main._respawn
+## (także po dźwigu). Zmiana modelu auta i koniec powtórki resetu nie
+## potrzebują: wieniec (środek, promień) liczy się co krok w układzie auta,
+## a powtórka kończy się odrodzeniem. Ręka nadal z gripem złapie wieniec
+## od nowa w następnym kroku (dłoń przeskakuje na kontroler bez przejścia -
+## przy teleporcie auta to nie razi).
 func reset() -> void:
 	_phi[0] = NAN
 	_phi[1] = NAN

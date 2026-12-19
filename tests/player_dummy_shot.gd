@@ -2,6 +2,10 @@ extends SceneTree
 ## Zrzuty manekina gracza (wymaga okna, bez gogli): ręce IK do "kontrolerów"
 ## na wieńcu (9:00 i 3:00, aim pose jak w hands_shot.gd, dłonie
 ## z PlayerDummy.dummy_hand_transform), noga na gazie / hamulcu.
+## Kontrolery stoją DOKŁADNIE na wieńcu sedana i dłonie są na nich - to
+## pokazuje ułożenie dłoni i ramion jak w trybie drążkowym (dłoń na
+## kontrolerze). Dłonie przyciągane do wieńca przy kierownicy w powietrzu
+## (WheelHands, kontrolery poza wieńcem): tests/hands_shot.gd.
 ##   godot --xr-mode off --resolution 960x600 -s res://tests/player_dummy_shot.gd -- KATALOG </dev/null
 
 var main

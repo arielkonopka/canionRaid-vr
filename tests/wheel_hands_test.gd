@@ -19,6 +19,8 @@ extends SceneTree
 ##   - puszczenie -> dłoń wraca na kontroler (DummyHand w pozie spoczynkowej,
 ##     cel IK z kontrolera);
 ##   - ręka przy środku wieńca (< AirWheel.min_radius) nie łapie;
+##   - jedna ręka na 6:00 i 12:00: dłoń przy rurce prawdziwej siatki
+##     (concept: wieniec w kształcie litery D, promień zależny od kąta);
 ##   - auto jedzie 30 m/s: nadgarstek ramienia przy nadgarstku narysowanej
 ##     dłoni (< 1 cm, w przejściu chwyt/puszczenie < 3 cm; przed poprawką
 ##     0,2-0,45 m - kontrolery w świecie z pozy auta z poprzedniej klatki).
@@ -129,8 +131,53 @@ func _wheel_node() -> Node3D:
 func _rim_dist(p: Vector3) -> Vector2:
 	var v := p - c
 	var h := v.dot(ax)
-	var d := (v - ax * h).length()
-	return Vector2(Vector2(d - R, h).length(), h)
+	var q := v - ax * h
+	var d := q.length()
+	# Promień osi rurki dla kąta punktu w układzie wieńca bez obrotu
+	# (concept: wieniec w kształcie litery D).
+	var rad := R
+	if not main._hands.radii.is_empty():
+		var w := 0.0 if is_nan(car.steering_wheel_deg) else deg_to_rad(car.steering_wheel_deg)
+		rad = main._hands.radius_at(atan2(q.dot(u), q.dot(r)) + w)
+	return Vector2(Vector2(d - rad, h).length(), h)
+
+
+## Punkty co ~3 mm na krawędziach trójkątów siatek widocznej kierownicy
+## (układ auta) - niezależne od tablicy promieni sprawdzenie, że dłoń jest
+## przy rurce.
+var rim_pts := PackedVector3Array()
+func _collect_rim_pts() -> void:
+	rim_pts.clear()
+	var inv := car.global_transform.affine_inverse()
+	var mis: Array = []
+	if car.body_model == "concept":
+		mis = [car._concept_rim]
+	else:
+		mis = car._steering_wheel.find_children("*", "MeshInstance3D", true, false)
+	for n in mis:
+		var mi := n as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var xf: Transform3D = inv * mi.global_transform
+		for si in range(mi.mesh.get_surface_count()):
+			var arr := mi.mesh.surface_get_arrays(si)
+			var vs := arr[Mesh.ARRAY_VERTEX] as PackedVector3Array
+			var ids = arr[Mesh.ARRAY_INDEX]
+			var cnt: int = (ids as PackedInt32Array).size() if ids != null else vs.size()
+			for t in range(0, cnt - 2, 3):
+				for e in range(3):
+					var a: Vector3 = xf * vs[ids[t + e] if ids != null else t + e]
+					var b: Vector3 = xf * vs[ids[t + (e + 1) % 3] if ids != null else t + (e + 1) % 3]
+					var m := maxi(1, ceili(a.distance_to(b) / 0.003))
+					for j in range(m):
+						rim_pts.append(a.lerp(b, float(j) / m))
+
+
+func _nearest_rim(p: Vector3) -> float:
+	var best := INF
+	for q in rim_pts:
+		best = minf(best, p.distance_squared_to(q))
+	return sqrt(best)
 
 
 func _physics_process(_d: float) -> bool:
@@ -262,6 +309,28 @@ func _physics_process(_d: float) -> bool:
 			if stage_t > 20:
 				_check(not main._hands.held[1] and main._dummy_hands[1].transform.is_equal_approx(main._dummy_hand_xf[1]),
 						"%s: ręka przy środku wieńca zostaje na kontrolerze" % m)
+				stage = 7
+				stage_t = 0
+		7:
+			# Jedna ręka łapie na 6:00, potem na 12:00 (wieniec conceptu ma
+			# kształt litery D: na dole oś rurki ok. 0,10 m, po bokach 0,145).
+			# Dłoń przy rurce prawdziwej siatki (najbliższy punkt powierzchni
+			# < 2 cm - grubość rurki), nie tylko przy tablicy promieni.
+			var top := stage_t > 40
+			var t := stage_t - (40 if top else 0)
+			var dir := u if top else -u
+			_put(1, Transform3D(cb, c + ax * 0.15 + dir * 0.30))
+			_game_step(false, t > 1 and t < 35)
+			if t == 30:
+				var where := "12:00" if top else "6:00"
+				var hp: Vector3 = drawn_pose[1].origin
+				_collect_rim_pts()
+				var near := _nearest_rim(hp)
+				var rd := _rim_dist(hp)
+				_check(main._hands.held[1] and rd.x < 0.01 and near < 0.02,
+						"%s: dłoń na %s przy rurce (od osi %.4f m, od siatki %.4f m)" % [m, where, rd.x, near])
+			if stage_t > 80:
+				rim_pts.clear()
 				stage = 5
 				stage_t = 0
 		5:

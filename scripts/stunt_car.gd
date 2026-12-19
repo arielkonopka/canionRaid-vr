@@ -473,26 +473,116 @@ var _rim_r := 0.0
 
 ## Promień osi rurki wieńca [m] tej kierownicy, którą widać w kokpicie
 ## (dłonie manekina na wieńcu przy kierownicy w powietrzu). Concept car:
-## z siatki modelu, liczony raz na wieniec.
+## z siatki modelu, liczony raz na wieniec (mediana po kątach).
 func steering_rim_radius() -> float:
-	if _concept_steer and _concept_rim and _concept_rim.is_visible_in_tree():
-		if _rim_r_node != _concept_rim:
-			_rim_r_node = _concept_rim
-			_rim_r = SEDAN_RIM_R
-			var mi := _concept_rim as MeshInstance3D
-			var fr := steering_frame()
-			if mi and mi.mesh and fr.size() == 3:
-				var pts := PackedVector3Array()
-				for si in range(mi.mesh.get_surface_count()):
-					var arr := mi.mesh.surface_get_arrays(si)
-					for v in arr[Mesh.ARRAY_VERTEX] as PackedVector3Array:
-						pts.append(mi.global_transform * v)
-				var ax: Vector3 = (fr[1] as Vector3).cross(fr[2]).normalized()
-				var rr := rim_radius(pts, fr[0], ax, fr[1])
-				if rr > 0.0:
-					_rim_r = rr
+	if _concept_rim_ready():
 		return _rim_r
 	return SEDAN_RIM_R
+
+
+## Promień osi rurki zależny od kąta: RIM_SECTORS wartości dla wycinków
+## kąta w układzie wieńca BEZ obrotu kierownicy (ten sam kąt co
+## WheelHands: od "w prawo" z steering_frame, przeciwnie do zegara
+## z widoku kierowcy, wycinek k zaczyna się od -PI + k*TAU/N). Pusta
+## tablica = wieniec okrągły (sedan, modele z epoki). Concept: wieniec
+## w kształcie litery D - na dole oś rurki ok. 0,12 m, u góry 0,135 m,
+## po bokach 0,145 m (przegląd: jedna mediana zostawiała dłoń 1-2,5 cm
+## od rurki na 6:00 i 12:00).
+const RIM_SECTORS := 36
+func steering_rim_radii() -> PackedFloat32Array:
+	if _concept_rim_ready():
+		return _rim_rs
+	return PackedFloat32Array()
+
+
+var _rim_rs := PackedFloat32Array()
+func _concept_rim_ready() -> bool:
+	if not (_concept_steer and _concept_rim and _concept_rim.is_visible_in_tree()):
+		return false
+	if _rim_r_node == _concept_rim:
+		return true
+	_rim_r_node = _concept_rim
+	_rim_r = SEDAN_RIM_R
+	_rim_rs = PackedFloat32Array()
+	var mi := _concept_rim as MeshInstance3D
+	if mi == null or mi.mesh == null:
+		return true
+	# Pomiar przy kierownicy prosto: tablica jest w układzie wieńca bez
+	# obrotu, a liczona bywa w trakcie skrętu.
+	var keep := _concept_steer.basis
+	_concept_steer.basis = Basis()
+	var fr := steering_frame()
+	if fr.size() == 3:
+		var pts := PackedVector3Array()
+		var dense := PackedVector3Array()
+		for si in range(mi.mesh.get_surface_count()):
+			var arr := mi.mesh.surface_get_arrays(si)
+			var vs := arr[Mesh.ARRAY_VERTEX] as PackedVector3Array
+			for v in vs:
+				pts.append(mi.global_transform * v)
+			# Punkty co ~5 mm na krawędziach trójkątów: płaski dół litery D
+			# ma wierzchołki tylko na końcach, środkowe wycinki byłyby puste.
+			var ids = arr[Mesh.ARRAY_INDEX]
+			var n: int = (ids as PackedInt32Array).size() if ids != null else vs.size()
+			for t in range(0, n - 2, 3):
+				for e in range(3):
+					var ia: int = ids[t + e] if ids != null else t + e
+					var ib: int = ids[t + (e + 1) % 3] if ids != null else t + (e + 1) % 3
+					var a := mi.global_transform * vs[ia]
+					var b := mi.global_transform * vs[ib]
+					var m := maxi(1, ceili(a.distance_to(b) / 0.005))
+					for j in range(m):
+						dense.append(a.lerp(b, float(j) / m))
+		var ax: Vector3 = (fr[1] as Vector3).cross(fr[2]).normalized()
+		var rr := rim_radius(pts, fr[0], ax, fr[1])
+		if rr > 0.0:
+			_rim_r = rr
+			_rim_rs = rim_radii(dense, fr[0], ax, fr[1], rr)
+	_concept_steer.basis = keep
+	return true
+
+
+## Promień osi rurki w RIM_SECTORS wycinkach kąta (jak rim_radius):
+## środek między zewnętrzną krawędzią rurki w wycinku a najbliższym
+## punktem nie dalej niż TUBE_SPAN do środka od niej. Rurka conceptu nie
+## jest okrągła w przekroju (po bokach ok. 1,8 cm w promieniu, na dole
+## ok. 3,3 cm), więc stała grubość nie wystarcza; TUBE_SPAN odcina
+## piastę i większość szprych. Wycinki bez punktów - median_r.
+## pts muszą być gęste (punkty na krawędziach trójkątów, nie same
+## wierzchołki - płaski dół litery D ma wierzchołki tylko na końcach).
+const TUBE_SPAN := 0.035
+static func rim_radii(pts: PackedVector3Array, c: Vector3, ax: Vector3, r: Vector3,
+		median_r: float) -> PackedFloat32Array:
+	const N := RIM_SECTORS
+	var rr := (r - ax * r.dot(ax)).normalized()
+	var uu := ax.cross(rr)
+	var ds := PackedFloat32Array()
+	var ks := PackedInt32Array()
+	ds.resize(pts.size())
+	ks.resize(pts.size())
+	var hi := PackedFloat32Array()
+	hi.resize(N)
+	hi.fill(0.0)
+	for i in range(pts.size()):
+		var v := pts[i] - c
+		v -= ax * v.dot(ax)
+		ds[i] = v.length()
+		ks[i] = int(floor((atan2(v.dot(uu), v.dot(rr)) + PI) / TAU * N)) % N
+		hi[ks[i]] = maxf(hi[ks[i]], ds[i])
+	var lo := PackedFloat32Array()
+	lo.resize(N)
+	lo.fill(INF)
+	for i in range(ds.size()):
+		if ds[i] >= hi[ks[i]] - TUBE_SPAN:
+			lo[ks[i]] = minf(lo[ks[i]], ds[i])
+	var out := PackedFloat32Array()
+	out.resize(N)
+	out.fill(median_r)
+	for k in range(N):
+		# Pusty wycinek albo sam okruch (hi daleko od wieńca) - mediana.
+		if hi[k] > 0.5 * median_r:
+			out[k] = 0.5 * (lo[k] + hi[k])
+	return out
 
 
 ## Promień osi rurki wieńca z wierzchołków siatki kierownicy (świat):

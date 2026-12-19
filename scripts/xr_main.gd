@@ -671,6 +671,7 @@ func _air_wheel_from(half_range: float, delta: float) -> float:
 	_rim_r = inv.basis * (fr[1] as Vector3)
 	_rim_u = inv.basis * (fr[2] as Vector3)
 	_rim_radius = car.steering_rim_radius()
+	_hands.radii = car.steering_rim_radii()     # ta sama tablica, bez kopii
 	_air_tick = true
 	_air.half_range = half_range
 	for k in range(2):

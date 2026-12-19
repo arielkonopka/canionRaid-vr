@@ -7,7 +7,8 @@ extends SceneTree
 ## kontrolera, przyklejona do wieńca; ramiona manekina (PlayerDummy,
 ## hand_poses) do wyświetlanych dłoni. Siatki dłoni pod pozą
 ## z PlayerDummy.dummy_hand_transform.
-## Kierownica prosto i obrócona (ręce obrócone razem z nią).
+## Kierownica prosto i obrócona (ręce obrócone razem z nią; concept 90°:
+## prawa dłoń na 6:00, lewa na 12:00 - wieniec w kształcie litery D).
 ## Kryterium (zgłoszenie użytkownika 2026-12-01 "chwyt od spodu"): kciuki
 ## u góry wieńca, kłykcie do przodu, wnętrza dłoni do środka koła, palce
 ## obejmują wieniec od zewnątrz i z przodu, nadgarstki od kierowcy.
@@ -41,7 +42,7 @@ const SHOTS := [["fotel_prosto", 0.0, "eye"], ["fotel_60", 60.0, "eye"], ["bok_6
 		["bok_prosto", 0.0, "side"], ["gora_prosto", 0.0, "top"],
 		["kombi_fotel_30", 30.0, "eye", "kombi"], ["kombi_bok", 0.0, "side", "kombi"],
 		["concept_fotel", 0.0, "eye", "concept"], ["concept_fotel_60", 60.0, "eye", "concept"],
-		["concept_gora", 0.0, "top", "concept"],
+		["concept_gora", 0.0, "top", "concept"], ["concept_fotel_90", 90.0, "eye", "concept"],
 		["studio_kierowca", 0.0, "s_driver"], ["studio_kierowca_60", 60.0, "s_driver"],
 		["studio_gora", 0.0, "s_top"], ["studio_przod", 0.0, "s_front"], ["studio_prawa", 0.0, "s_right"],
 		["studio_prawa_gora", 0.0, "s_right_top"], ["studio_prawa_kierowca", 0.0, "s_right_driver"],
@@ -112,6 +113,7 @@ func _process(_d: float) -> bool:
 	var rad := RIM_R
 	if studio:
 		c = STUDIO_C
+		wh.radii = PackedFloat32Array()
 		r = Vector3.RIGHT
 		u = Vector3.UP
 	else:
@@ -120,6 +122,7 @@ func _process(_d: float) -> bool:
 		r = fr[1]
 		u = fr[2]
 		rad = car.steering_rim_radius()
+		wh.radii = car.steering_rim_radii()      # concept: wieniec w kształcie D
 		car.steering_wheel_deg = float(sh[1])
 		car._visual_step(0.0)
 	var ax := r.cross(u)                         # do kierowcy
