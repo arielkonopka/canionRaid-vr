@@ -89,6 +89,7 @@ var calm_p0 := Vector3.ZERO           # pozycja na początku okna postoju
 var calm_move := -1.0                 # największe przesunięcie w oknie [m]
 var calm_vmax := 0.0
 var calm_n := 0
+var calm_rage := 0.0                  # najwyższy szał spokojnego (ma zostać 0)
 var ram_beam := ""                    # uderzenie skrzynią w pomost (ścieżka, y w aucie)
 var ram: StuntCar
 var ram_free := false
@@ -442,6 +443,10 @@ func _physics_process(_delta: float) -> bool:
 
 ## Niski wiadukt: prześwit promieniem w górę, spokojny wysoki bot staje na
 ## poboczu przed belką, wysoki bez kierowcy (jak furiat) zatrzymuje się na niej.
+## Spokojny zostaje w grze gangów: w kolejce nie wchodzi w waśń
+## (BotDriver.low_waiting) - wcześniej potyczka (on_overtake/on_near) dawała
+## jemu albo wysokiemu za nim szał 1.0 i ruszał z miejsca (sam do wiaduktu
+## albo w tył spokojnego); stąd sprawdzenie szału w oknie postoju.
 func _low_step(p: float, d0: float) -> void:
 	var clear := float(tr["clear"])
 	if is_nan(ray_clear) and p > d0 - 300.0:
@@ -468,6 +473,7 @@ func _low_step(p: float, d0: float) -> void:
 		calm_n += 1
 		calm_move = maxf(calm_move, calm.global_position.distance_to(calm_p0))
 		calm_vmax = maxf(calm_vmax, calm.linear_velocity.length())
+		calm_rage = maxf(calm_rage, main._drv(calm).rage)
 	if calm != null and calm_state == "" and p > d0 - 60.0:
 		if not is_instance_valid(calm) or not (calm in main._bots):
 			calm_state = "zniknął"
@@ -477,13 +483,13 @@ func _low_step(p: float, d0: float) -> void:
 			var off: float = (calm.global_position - cx.origin).dot(cx.basis.x)
 			var stop_d: float = drv._low_stop_d()
 			var win := float(calm_n) / Engine.physics_ticks_per_second
-			calm_state = "d %.0f m przed czołem (miejsce %d: %.0f m), w oknie %.1f s: v maks. %.2f m/s, przesunięcie %.2f m, bieg %d, szyna %s, %.1f m od osi (pobocze %.1f), rozbity %s" % [
+			calm_state = "d %.0f m przed czołem (miejsce %d: %.0f m), w oknie %.1f s: v maks. %.2f m/s, przesunięcie %.2f m, bieg %d, szyna %s, %.1f m od osi (pobocze %.1f), rozbity %s, szał %.2f" % [
 					d0 - drv.dist, drv._low_slot, d0 - stop_d, win, calm_vmax, calm_move, calm.gear, str(drv.on_rail),
-					off, drv._x_shoulder_off(), str(calm.is_wrecked)]
+					off, drv._x_shoulder_off(), str(calm.is_wrecked), calm_rage]
 			# Na swoim miejscu albo w kolejce za innym wysokim (do 25 m dalej).
 			var ok: bool = drv.dist < stop_d + 3.0 and drv.dist > stop_d - 25.0 and d0 - drv.dist > 25.0 \
 					and win > 4.5 and calm_vmax < 0.3 and calm_move < 0.3 and calm.gear >= 0 and not drv.on_rail \
-					and absf(off - drv._x_shoulder_off()) < 1.0 and not calm.is_wrecked
+					and absf(off - drv._x_shoulder_off()) < 1.0 and not calm.is_wrecked and calm_rage < 0.05
 			calm_state = ("OK " if ok else "ZLE ") + calm_state
 			# Wierzch skrzyni nad jezdnią (stoi, z fizyką).
 			var cs := calm.get_node("CargoShape") as CollisionShape3D

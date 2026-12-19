@@ -1279,17 +1279,25 @@ func _feud_scan() -> void:
 		order[ida] = i
 		if not room:
 			continue
+		# Wysoki w kolejce przed niskim wiaduktem nie wchodzi w waśń
+		# (BotDriver.low_waiting): stojących w niej mijają i stoją obok
+		# siebie wrogowie, a w szale ruszałby z miejsca w tył poprzedniego.
+		if _drv(a).low_waiting():
+			continue
 		var sa := _in_sight(a)
 		# Wyprzedzenie: para zamieniła się kolejnością od poprzedniego skanu.
 		if i > 0:
 			var p: StuntCar = phys[i - 1]
 			var idp := p.get_instance_id()
-			if _feud_order.has(ida) and _feud_order.has(idp) and int(_feud_order[ida]) < int(_feud_order[idp]):
+			if _feud_order.has(ida) and _feud_order.has(idp) and int(_feud_order[ida]) < int(_feud_order[idp]) \
+					and not _drv(p).low_waiting():
 				_feud_events(feud.on_overtake(ida, idp, now, sa and _in_sight(p)))
 		for j in [i + 1, i + 2]:
 			if j >= phys.size():
 				break
 			var c: StuntCar = phys[j]
+			if _drv(c).low_waiting():
+				continue
 			var dd := absf(_drv(c).dist - _drv(a).dist)
 			if dd < FeudDirector.NEAR_SPARK_R:
 				_feud_events(feud.on_near(ida, c.get_instance_id(), 0.25, now, sa and _in_sight(c)))

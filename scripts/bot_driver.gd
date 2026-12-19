@@ -979,6 +979,17 @@ func _low_stop_d() -> float:
 	return _low_d - LOW_STOP - LOW_GAP * float(_low_slot)
 
 
+## Spokojny wysoki w kolejce przed niskim wiaduktem: zjeżdża poboczem na
+## swoje miejsce albo już na nim stoi (do LOW_SHOULDER m przed postojem).
+## Taki kierowca nie zaczyna waśni gangów (xr_main._feud_scan): w szale
+## porzucałby postój i bez odstępu (_find_lead) wjeżdżał z miejsca w tył
+## stojącego przed nim w kolejce (trap_drive_test -- wiadukt_niski).
+func low_waiting() -> bool:
+	if rage >= 0.05 or extremist_persona() or _low_d == INF or _low_slot_at != int(_low_d):
+		return false
+	return dist > _low_d - LOW_STOP - LOW_GAP * float(_low_slot) - LOW_SHOULDER
+
+
 ## Oś pobocza (pas awaryjny po prawej) - ostateczność ekstremisty.
 func _x_shoulder_off() -> float:
 	# Wąski most (10) i jego skos: pobocza brak - prawy pas, nie balustrada.
