@@ -42,6 +42,18 @@ var hit_on_purpose := false
 var hits_clean := -1
 var spun := {}
 var crashed := {}
+## Powrót po szale / waśni: furiat jedzie zamkniętym pasem (jego charakter),
+## a po końcu waśni (FeudDirector, end_feud: rage od razu 0) jest już
+## spokojny, ale wciąż na zamkniętym pasie. Zjazd na otwarty pas ma swój
+## czas: cel w poprzek rusza z miejsca auta (LAT_RATE), a boczny ruch
+## ogranicza LAT_GRIP (~0,65 m/s przy 100 km/h) - z osi lewego pasa do
+## granicy 2,2 m od otwartego ~3 s (próba: spokojny bot postawiony na
+## zamkniętym pasie w strefie). Do pierwszego dojazdu na otwarty pas,
+## najwyżej RETURN_S, próbki nie liczą się do zamkniętego pasa (osobno
+## w raporcie); kto nie wróci w RETURN_S, liczy się jak każdy spokojny.
+const RETURN_S := 6.0
+var returning := {}                # bot -> klatka ostatniego szału / postoju
+var return_samples := 0
 var x_spawned := false
 var x_closed := 0                  # próbki ekstremisty na zamkniętym pasie (pełny przekrój)
 var x_samples := 0
@@ -167,6 +179,7 @@ func _physics_process(_delta: float) -> bool:
 		if drv.persona == "extremist":
 			continue                       # jedzie zamkniętym pasem przez pachołki - jego charakter
 		if drv.hold or drv.rage > 0.05:
+			returning[b] = f
 			continue                       # zasadzka stoi na awaryjnym; furiat jedzie po swojemu (pachołki lecą)
 		# Po mocnym zderzeniu (taran ekstremisty, wypadek) albo obrocie bot
 		# ląduje, gdzie fizyka go rzuci - nie liczy się do jazdy pasami.
@@ -189,6 +202,12 @@ func _physics_process(_delta: float) -> bool:
 		var near := INF
 		for lx in la["fwd"]:
 			near = minf(near, absf(x - float(lx)))
+		if returning.has(b):
+			if near <= 2.2 or f - int(returning[b]) > int(RETURN_S * Engine.physics_ticks_per_second):
+				returning.erase(b)
+			else:
+				return_samples += 1
+				continue
 		if near > 2.2:
 			bot_in_closed += 1
 			if bot_in_closed % 100 == 1:
@@ -313,7 +332,7 @@ func _end() -> bool:
 		# w skosie (jego charakter) - liczy się, że nie wybiera zamkniętego pasa.
 		_check(x_closed == 0 and (x_samples > 0 or x_crashed), "ekstremista na zamkniętym pasie: %d z %d próbek%s" % [x_closed, x_samples, " (potem taran)" if x_crashed else ""])
 		_check(x_cones_clean == 0, "pachołki przewrócone przez ekstremistę jadącego prosto: %d (razem %d)" % [x_cones_clean, main.x_cones_hit])
-	_check(bot_in_closed == 0, "boty w pełnym przekroju na zamkniętym pasie: %d z %d próbek (po zderzeniu nie liczone: %d aut)" % [bot_in_closed, bot_samples, crashed.size()])
+	_check(bot_in_closed == 0, "boty w pełnym przekroju na zamkniętym pasie: %d z %d próbek (po zderzeniu nie liczone: %d aut; powrót po szale/waśni: %d próbek)" % [bot_in_closed, bot_samples, crashed.size(), return_samples])
 	print("section_drive_test: %s (%d błędów)" % ["OK" if fails == 0 else "BŁĄD", fails])
 	quit(1 if fails else 0)
 	return true
