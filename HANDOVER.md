@@ -4,7 +4,7 @@ Dokument przekazania dla agenta, który nie pamięta wcześniejszych sesji.
 Ma wystarczyć, żeby od razu kontynuować pracę. Zasady utrzymywania
 dokumentu są w `CLAUDE.md`.
 
-Ostatnia aktualizacja: 2026-12-19 (zlecenia z chmury: zła jezdnia, wsteczny, dłonie; poprawka z gogli: dłonie na wieńcu, ręce nie znikają)
+Ostatnia aktualizacja: 2026-12-20 (gęstość pułapek i budowli, dźwięk pachołków scalone; etap 4b przejazd - scalanie w toku)
 
 ---
 
@@ -1946,6 +1946,26 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   Y krótko ograniczenie skrętu (gogle); TCS też T (PC), Back (pad).
   Y przytrzymany 0,8 s = centrowanie widoku. Zmiana zapisuje się
   w `GameSettings`. Pełne sterowanie w README.
+- **Gęstość pułapek i budowli** (2026-12-20, prośba z jazdy): pułapki
+  i budowle od km ~2. `SegmentCode`: `FIRST_CALM` 1, `UNLOCK_STRUCT`
+  {2: 1, 1: 1, 3: 2, 4: 3, 6: 5, 5: 8, 7: 60}, `UNLOCK_TRAP` (prawie
+  wszystko do km 8, 9 od 15, 13 od 25, 14 od 120, węzły 2-5 poza
+  kalendarzem do 4c); poza odpoczynkiem pułapka zawsze, rodzaj
+  niemożliwy w miejscu -> drugie losowanie z możliwych (`_possible`);
+  pułapka 6 wymusza podjazd; łuk 0/14 bez budowli i przekroju w odcinku.
+  `TrapPlan`: `LOOKBACK` 4 (korek za długim podjazdem), pułapka 1 tylko
+  ze strefą zwężenia, plama nie w mieście ani w stopniowaniu limitu
+  (`_slow_zone`; tylko z planem trasy - `trap_plan_test` "z planem" ma
+  niezmienniki). Pomiar (777/1203/42/5, z planem i pogodą, 200 km):
+  pierwsza pułapka km 1,9-2,5, średnio co 4,2-4,8 km, pierwsza budowla
+  km 1,4-2,6 (przed: pułapka km 6,8-31,6 co 8,7-16,7 km, budowla
+  km 19-35). **Odejście od specyfikacji chmury** (kalendarz pierwszych
+  wystąpień, inbox 2026-11-13) - trudność rośnie już tylko przez
+  `trap_level`; zgłoszone w outbox `2026-12-20-gestosc`. Budżet
+  `COST_MAX` bez zmian; ulewa po odcinku o koszcie 3-4 przekracza go jak
+  dotąd (2-6 par na 480 km). Przy okazji naprawione: auta z puli miały
+  stale widoczne awaryjne (pętle wyglądu `StuntCar` pokazywały gwiazdki;
+  `_is_light_star`); auto najwyżej w jednym korku (`_jam_add`).
 - **Dłonie na wieńcu** (`scripts/wheel_hands.gd`, `WheelHands`;
   zgłoszenie z gogli 2026-12-19): przy kierownicy w powietrzu ręka
   z gripem jest **rysowana na wieńcu** - punkt chwytu = rzut kontrolera
@@ -1969,6 +1989,20 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
     dawały fałszywe przyrosty kąta (jedna ręka; dwie przy przechyle).
     Test `tests/wheel_hands_test.gd` (9 modeli, w `./quest.sh test`),
     zrzuty `tests/hands_shot.gd` (kontrolery 8 cm za i 5 cm obok wieńca).
+- **Dźwięk pachołków** (`scripts/cone_audio.gd`, `ConeAudio`, 2026-12-20;
+  użytkownik: "jak auto uderza w pachołki, powinien być dźwięk uderzenia
+  w pachołek drogowy"): próbka = całe przewrócenie (głuche uderzenie,
+  po ~0,6 s upadek i szur - zgrane z tweenem lotu w `knock_items`;
+  **zmiana czasu lotu = zmiana `ConeAudio.LAND_T`**). Pachołek: mody
+  ~95/290/750/1450 Hz; słupek (rura) ~135/500/1450 Hz. Próbki wypalane
+  raz w `xr_main._ready` (autostrada; 40-56 ms PC, log `ConeAudio:
+  wypalenie próbek`), wariant i ton ±6% z hasha `knock_key`, głośność
+  -4/-6 dB + `linear_to_db(clamp(v/25, 0.06, 1))`, pula 6 głosów 3D
+  (najstarszy zabierany), szyna `Env` (nie ma suwaka efektów), gracz,
+  boty w szale i ekstremista. Dźwięk w miejscu pachołka, nie leci za
+  nim. Stare `thud(0.15)` w kabinie zostało (pytanie w sekcji 9).
+  Test `tests/cone_audio_test.gd` (w `./quest.sh test`; `-- KATALOG`
+  zapisuje WAV).
 - **Zła jezdnia** (`scripts/wrong_side.gd`, `WrongSide`; zlecenie chmury
   `2026-11-17-zla-jezdnia-decyzja`, zrobione 2026-12-19): auto gracza za
   osią pasa rozdziału, ≥3 koła na ziemi, w pionie, przez 1 s (nie pod
@@ -2920,16 +2954,20 @@ testu znoszenia mały (8,1 cm przy progu 5 cm); bot - `head_err`
 w `bot_driver.gd` liczony 3D `signed_angle_to` (krzywizna już w
 poziomie); nieaktualny komentarz "liniowa na skosach" w
 `highway_generator.gd` (most: smoothstep).
-**Prośby użytkownika po jeździe 2026-12-19 (w toku, workflow
-`gestosc-przejazd-pacholki`)**: "za mało utrudnień, nie widziałem ani
-mostów, ani pociągów" - pomiar (ziarno 777): pierwsza pułapka km 14,
-następna km 57, średnio co 11 km; pierwsza budowla km 21,8. Cel
-zaproponowany użytkownikowi: pierwsza pułapka i budowla w 2-3 km, potem
-pułapka co ~3-5 km. Równolegle etap 4b (przejazd z pociągiem - pociągów
-jeszcze nie ma w grze) i dźwięk uderzenia w pachołek ("jak auto uderza
-w pachołki, powinien być dźwięk uderzenia w pachołek drogowy").
-Użytkownik nie wybrał jawnie kolejności - zaproponowałem wszystkie trzy
-naraz (osobne worktree).
+**Prośby użytkownika po jeździe 2026-12-19**: "za mało utrudnień, nie
+widziałem ani mostów, ani pociągów" i dźwięk uderzenia w pachołek.
+Gęstość i dźwięk pachołków **scalone** (sekcja 5 "Gęstość", "Dźwięk
+pachołków"); etap 4b (przejazd z pociągiem, gałąź
+`worktree-wf_b8ee3219-085-2`) - **scalanie w toku** (workflow
+`scalenie-przejazd`: konflikty w liczbach testów planu i trasach
+przypadków jazdy - po połączeniu planów wszystkie trasy się przesuwają).
+Użytkownik nie wybrał jawnie kolejności - zrobione wszystkie trzy.
+Do oceny w goglach: gęstość (gdyby za dużo - przywrócić "brak" w fazach
+build/fade `SegmentCode`), dźwięk pachołków (głośność względem silnika,
+upadek po 0,6 s, słupek vs pachołek), bench Perf "odcinki" na alei drzew
+(od km 15) i odcinku z korkiem, czas `ConeAudio: wypalenie próbek` w
+`./quest.sh log`. `trap_drive_test wiadukt_niski` padał 3/12 przy 7+
+procesach Godota naraz (przyczyna nieustalona).
 **Zgłoszenie z gogli 2026-12-19 (naprawione, do oceny)**: "dłonie nigdy
 nie łapią kierownicy" i "ręce się gubią / znikają" - opis w sekcji 5
 "Scena jazdy" -> "Dłonie na wieńcu". Do oceny: przejście 0,1 s, czy
