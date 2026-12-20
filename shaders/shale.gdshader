@@ -4,6 +4,10 @@
 // wyraźniejsza szczelina, po której skała łupie się na płyty.
 // Warstwy w układzie świata (wysokość), więc ciągną się przez cały wąwóz.
 shader_type spatial;
+// Bez odblasku bezpośredniego (szorstki materiał): wbudowany Schlick-GGX
+// renderera Mobile liczy w fp16 normalize(V + L) -> NaN, czarna kostka
+// (scripts/material_safe.gd).
+render_mode specular_disabled;
 
 uniform vec3 shale_a : source_color = vec3(0.36, 0.38, 0.40);
 uniform vec3 shale_b : source_color = vec3(0.24, 0.25, 0.27);

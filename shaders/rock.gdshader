@@ -10,6 +10,10 @@
 // Normalne z map łączone metodą "whiteout" (Golus), mapy w konwencji
 // OpenGL - jak w Godocie.
 shader_type spatial;
+// Bez odblasku bezpośredniego (szorstki materiał): wbudowany Schlick-GGX
+// renderera Mobile liczy w fp16 normalize(V + L) -> NaN, czarna kostka
+// (scripts/material_safe.gd).
+render_mode specular_disabled;
 
 uniform sampler2D rock_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;

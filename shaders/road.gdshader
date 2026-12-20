@@ -42,6 +42,10 @@ float vnoise(vec2 p) {
 			mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
+
+// Własne light() w highp (bez fp16 normalize(V + L) - czarna kostka).
+#include "res://shaders/safe_light.gdshaderinc"
+
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
@@ -159,4 +163,5 @@ void fragment() {
 	AO = 1.0 - (1.0 - tunnel_daylight) * enc;
 	AO_LIGHT_AFFECT = enc;
 	SPECULAR = mix(0.35, 0.75, max(wetness, ice));
+	safe_specular = SPECULAR;
 }
