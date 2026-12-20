@@ -4,7 +4,7 @@ Dokument przekazania dla agenta, który nie pamięta wcześniejszych sesji.
 Ma wystarczyć, żeby od razu kontynuować pracę. Zasady utrzymywania
 dokumentu są w `CLAUDE.md`.
 
-Ostatnia aktualizacja: 2026-12-20 (chwyt dłoni na wieńcu obrócony o 70°; etap 4b scalony)
+Ostatnia aktualizacja: 2026-12-20 (dłonie w linii przedramienia; czarna kostka - poprawka materiałów w toku)
 
 ---
 
@@ -2040,15 +2040,7 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   chwyt/puszczenie 0,1 s (smoothstep). Promień: `StuntCar.
   steering_rim_radius()` (sedan i auta z epoki 0,188 = `SEDAN_RIM_R`),
   concept ma wieniec w kształcie D - `steering_rim_radii()` 36 promieni
-  z siatki. **Obrót chwytu** `WheelHands.GRIP_TWIST_DEG` = 70° wokół
-  rurki w stronę kierowcy (zgłoszenie z gogli 2026-12-20 "nadal trochę
-  dziwnie trzyma", doprecyzowane: "wykręcona / bokiem" - przy 0° z fotela
-  widać dłoń z boku, wnętrzem do środka koła). Przy 70° widać grzbiet
-  dłoni, palce obejmują wieniec od zewnątrz i z przodu. Porównanie
-  0/45/70/90: `hands_shot.gd -- KATALOG KĄT` (siatki 2x2 w
-  `/home/c/tmp/claude01/dlonie_tw/cmp_*.png`). `wheel_hands_test`:
-  przejście przy 30 m/s do 3,8 cm (próg podniesiony 3 -> 4 cm, mały
-  zapas). Cel IK ramion = nadgarstek wyświetlanej dłoni
+  z siatki. Orientacja: niżej. Cel IK ramion = nadgarstek wyświetlanej dłoni
   (`PlayerDummy.hand_poses`, układ auta); powtórka zapisuje wyświetlane
   pozy. Sterowanie bez zmian poza układem wejścia (niżej).
   - **Przyczyna "ręce znikają"** (nie culling - sprawdzone
@@ -2064,6 +2056,21 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
     zrzuty `tests/hands_shot.gd` (kontrolery 8 cm za i 5 cm obok wieńca).
 - Gwiazdki awaryjnych i długich (`_hazard_stars`, `_beam_stars`) to `MeshInstance3D` w dzieciach auta. Pętle wyglądu (`_style_visuals`, concept) je pomijają (`_is_light_star`). `SegmentEvents._jam_add`: auto jest najwyżej w jednym korku.
 - Pociągi wiaduktu (`_trains`, typowana `Array[RailTrain]`) są usuwane w `_sync_trains` po indeksie od końca, gdy zostały zwolnione (patrz pułapka w sekcji 3).
+  - **Orientacja dłoni na wieńcu: w linii przedramienia manekina.** Zgłoszenia z gogli 2026-12-20: chwyt „z boku” wyglądał na „wykręcony / bokiem”, a stały obrót o 70° wokół rurki „jeszcze dziwniej … wyrównać z przedramieniem”.
+    - Pięść obejmuje rurkę: oś Y pozy biegnie wzdłuż stycznej wieńca, a zero pozy leży na osi rurki.
+    - `WheelHands._aligned` co krok liczy obrót dłoni wokół stycznej tak, żeby oś dłoni (środek chwytu → `PlayerDummy.wrist_local`) szła wzdłuż przedramienia (łokieć → nadgarstek).
+    - Łokieć zależy od celu IK, więc liczy się iteracyjnie: obrót → nadgarstek → łokieć, najwyżej 8 przebiegów, koniec przy zmianie < 0,05°.
+    - Łokieć daje `PlayerDummy.elbow_at`, ta sama geometria co TwoBoneIK3D z biegunem i wydłużeniem ramienia. Test sprawdza zgodność z prawdziwym IK.
+    - Dodatkowo oś pięści może odchylić się od stycznej w stronę przedramienia o najwyżej `MAX_TILT_DEG = 30°`. Wieniec przechodzi wtedy przez pięść ukośnie.
+      - Przy 20° zostawało widoczne załamanie nadgarstka.
+      - Przy 35° rurka zaczęłaby wychodzić z pięści (pięść jest szeroka na ok. 4 cm).
+    - Wygładzenie kąta: `ALIGN_TAU = 0.05 s`.
+    - Zabezpieczenie na wypadek przesunięcia barku lub fotela: gdy przedramię biegnie prawie wzdłuż stycznej, kąt jest źle określony i przeskakuje o ok. 180°. Wtedy wygładzenie słabnie proporcjonalnie do rzutu przedramienia (`ALIGN_PROJ_MIN = 0.35`), a zmiana kąta jest ograniczona do `ALIGN_MAX_RATE = 540°/s`. Objaw braku zabezpieczenia: dłoń „przeskakuje” wokół rurki, ok. 35° na klatkę przy barku ≤ 0,2 m za wieńcem. Przy obecnym manekinie bark jest ≥ 0,44 m za wieńcem i to nie występuje.
+    - Dane ramion (bark, biegun, długości kości, w układzie auta) daje `PlayerDummy.arm_rig(k)`. Słownik jest tworzony raz w `setup`, co krok aktualizowane są tylko bark i biegun. Wpisuje je `xr_main._hands_step` do `_hands.arms`, więc WheelHands nie zależy od sceny.
+    - Bez manekina (studio w `hands_shot`) oś dłoni biegnie wzdłuż kolumny do kierowcy.
+    - `twist_deg` (stały obrót) służy tylko do porównań: `hands_shot -- KATALOG [KĄT|-] [ODCHYLENIE]`.
+  - **Ograniczenie:** w sedanie i autach z jego kokpitem przy chwycie 9-3 przedramię biegnie ok. 45° wzdłuż wieńca (łokieć manekina jest nisko). Zostaje 11–17° różnicy między dłonią a przedramieniem, a przy kierownicy 60° w chwycie niesymetrycznym lewa dłoń ma 28°. Dalsza poprawa wymagałaby zmiany położenia łokcia lub bieguna, co działa też poza kierownicą.
+  - **Do sprawdzenia w goglach:** czy ukośna rurka w pięści (przechylenie 30°) nie wygląda na wychodzącą z dłoni.
 - **Dźwięk uderzenia w pachołek** (`ConeAudio`, od 2026-12-19; użytkownik: „jak auto uderza w pachołki, powinien być dźwięk uderzenia w pachołek drogowy”):
   - **Przebieg:** każda próbka to całe przewrócenie: głuche uderzenie zderzaka, po ~0,6 s upadek, odbicie i szur. Jest zgrana z lotem w `knock_items` (tween 0,6 s). **Przy zmianie czasu lotu trzeba zmienić `ConeAudio.LAND_T`.**
   - **Brzmienie pachołka:** mody ~95 / 290 / 750 / 1450 Hz, szur ~1,6 kHz.
@@ -2368,6 +2375,17 @@ Na prośbę z jazdy („za mało utrudnień, nie widziałem ani mostów, ani poc
   - `./quest.sh test` OK (ponad 25 min), 0 linii „previously freed”;
   - `wiadukt_niski` wcześniej padał 3 na 12 przy 7+ procesach naraz („spokojny wysoki bot stoi 5 s … ZLE d 36 m” albo „v maks. 38.84 m/s”). Po scaleniu 10/10 przy 6 procesach. Przyczyna nieustalona.
 - **Zrzuty:** `/home/c/tmp/claude01/scalenie-przejazd/renders/` (przejazd, przejazd1, przejazd2, przejazd3).
+
+**Dłonie w linii przedramienia (2026-12-20):**
+- `wheel_hands_test`: OK (0 błędów, 559 sprawdzeń OK).
+  - Wymagania: pięść wzdłuż stycznej (≤ 30°); kąt dłoń–przedramię < 20° w chwycie 9-3 (prosto, 60°, 90°); w chwycie niesymetrycznym < 20° albo nadwyżka + 2°, najwyżej 35°.
+  - Pomiary: sedan 9-3 15,4°, 16,6° i 11,1°; concept 0–0,7°.
+  - WheelHands bez sceny: najwyżej 8,0° na klatkę.
+  - Przejście chwyt/puszczenie przy 30 m/s: 1,8–2,9 cm przy progu 3,5 cm (rozrzut zależy od taktowania klatek).
+- `air_wheel_test`, `air_wheel_scene_test`: OK.
+- `title_test`: OK.
+- `respawn_test`: OK.
+- `drive_test 95`: soft 0:24.00/0:24.05, sport 0:24.06/0:24.07, stiff 0:24.10/0:24.17 (auto/manual).
 
 ## 7. Historia sesji
 
@@ -3144,11 +3162,16 @@ Na prośbę z jazdy („za mało utrudnień, nie widziałem ani mostów, ani poc
   - liczby testów planu przeliczone;
   - nowe trasy: zw_tunel, przejazd1, przejazd2, tunel_luk, zwężenie, cone_audio;
   - naprawione: spam „Attempted to erase an invalid … TypedArray” w `_sync_trains` po przejeździe pod wiaduktem z pociągiem (błąd od 2026-11-15, przy gęstości częstszy).
-- **2026-12-20, chwyt dłoni:** zgłoszenie z gogli "nadal trochę dziwnie
-  trzyma kierownicę" -> (pytanie) "ułożenie dłoni", "wykręcona / bokiem".
-  Chwyt obrócony o 70° wokół rurki (`GRIP_TWIST_DEG`), wybrany z zrzutów
-  0/45/70/90. `wheel_hands_test`, `air_wheel_test`,
-  `air_wheel_scene_test` OK. Do oceny w goglach (kąt łatwo zmienić).
+- **2026-12-20:** dłonie na wieńcu w linii przedramienia (zgłoszenie z gogli po obrocie o 70°: „wyrównać z przedramieniem”).
+  - Stały obrót `GRIP_TWIST_DEG` zastąpiony obrotem wokół stycznej wieńca liczonym co krok z łokcia manekina (`PlayerDummy.elbow_at`, `arm_rig`), plus przechylenie pięści do 30°.
+  - Po przeglądzie:
+    - ochrona przed przeskokiem kąta, gdy przedramię biegnie wzdłuż stycznej (`ALIGN_PROJ_MIN`, `ALIGN_MAX_RATE`; test `_check_smooth`);
+    - `arm_rig` bez tworzenia słowników i `find_bone` w każdym kroku;
+    - górny limit progu w teście 35°;
+    - etap 9-3 sprawdza kąt kierownicy;
+    - próg przejścia 3,5 cm.
+  - Commity `72ed19f` i `83c38ff` na gałęzi `worktree-wf_f17e6ac1-6b9-1`.
+  - Nie sprawdzone w goglach.
 - **2026-12-20, czarna kostka (analiza, bez zmian w kodzie):** użytkownik:
   "czarna kostka, jakby duży pixel, często w tunelach", "przemieszcza się
   z tłem" (jest w scenie, nie na ekranie). Workflow czarna-kostka (3
