@@ -25,12 +25,17 @@ class_name MaterialSafe
 ##   highp z ochroną V+L - wygląd jak wbudowany GGX) tam, gdzie połysk
 ##   ma znaczenie (jezdnia mokra, fasady, morze, lakier aut z epoki),
 ##   albo render_mode specular_disabled (szorstkie: beton, skała, ziemia);
+## - bez oświetlenia per-vertex ze specular (SHADING_MODE_PER_VERTEX,
+##   render_mode vertex_lighting, force_vertex_shading): ścieżka
+##   light_compute_vertex liczy normalize(V+L) w half nawet dla toon;
 ## - Label3D/Sprite3D bez `shaded` (wewnętrzny materiał ze Schlick-GGX,
 ##   nie do przestawienia).
 ##
-## Materiał przypisany węzłowi, który już jest w drzewie, autoload widzi
-## tylko przez fix_node()/fix_material() - test jedzie przez sceny
-## i wypisuje każde naruszenie.
+## Materiał przypisany węzłowi, który już jest w drzewie (np. migająca
+## bariera WrongSide), autoload sam nie zobaczy - taki materiał trzeba
+## przepuścić przez fix_material() przy tworzeniu. Test jedzie przez sceny,
+## sprawdza też materiały trzymane w zmiennych skryptów i wypisuje każde
+## naruszenie.
 
 static var _shader_cache := {}
 
@@ -66,7 +71,10 @@ static func fix_material(m: Material) -> void:
 		if m is BaseMaterial3D:
 			var b := m as BaseMaterial3D
 			if b.shading_mode != BaseMaterial3D.SHADING_MODE_UNSHADED:
-				if b.specular_mode == BaseMaterial3D.SPECULAR_SCHLICK_GGX:
+				# Per-vertex (light_compute_vertex) liczy normalize(V+L)
+				# w half dla każdego specular poza DISABLED, także toon.
+				if b.specular_mode == BaseMaterial3D.SPECULAR_SCHLICK_GGX \
+						or b.shading_mode == BaseMaterial3D.SHADING_MODE_PER_VERTEX:
 					b.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 				if b.clearcoat_enabled:
 					b.clearcoat_enabled = false
@@ -129,6 +137,9 @@ static func _issue_one(m: Material, force_lambert: bool) -> String:
 		var b := m as BaseMaterial3D
 		if b.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
 			return ""
+		if b.shading_mode == BaseMaterial3D.SHADING_MODE_PER_VERTEX \
+				and b.specular_mode != BaseMaterial3D.SPECULAR_DISABLED:
+			return "per-vertex ze specular (fp16 normalize(V+L) w light_compute_vertex)"
 		if b.specular_mode == BaseMaterial3D.SPECULAR_SCHLICK_GGX:
 			return "specular Schlick-GGX"
 		if b.clearcoat_enabled:
@@ -141,7 +152,11 @@ static func _issue_one(m: Material, force_lambert: bool) -> String:
 		if sh == null or sh.get_mode() != Shader.MODE_SPATIAL:
 			return ""
 		var info := shader_info(sh)
-		if info["unshaded"] or info["light"]:
+		if info["unshaded"]:
+			return ""
+		if info["vertex"] and not info["spec_off"]:
+			return "shader %s: vertex_lighting bez specular_disabled" % sh.resource_path
+		if info["light"]:
 			return ""
 		if info["clearcoat"]:
 			return "shader %s: CLEARCOAT" % sh.resource_path
@@ -175,6 +190,8 @@ static func shader_info(sh: Shader) -> Dictionary:
 		"unshaded": "unshaded" in ml,
 		"light": RegEx.create_from_string("void\\s+light\\s*\\(").search(code) != null,
 		"spec_safe": "specular_disabled" in ml or "specular_toon" in ml,
+		"spec_off": "specular_disabled" in ml,
+		"vertex": "vertex_lighting" in ml,
 		"burley": "diffuse_burley" in ml,
 		"diffuse_set": "diffuse_lambert" in ml or "diffuse_lambert_wrap" in ml or "diffuse_toon" in ml,
 		"clearcoat": RegEx.create_from_string("\\bCLEARCOAT\\b").search(code) != null,

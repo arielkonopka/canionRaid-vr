@@ -4,8 +4,12 @@ extends SceneTree
 ## (Burley, Schlick-GGX, clearcoat) - patrz scripts/material_safe.gd.
 ## Buduje sceny: ekran tytułowy, wąwóz, autostradę z tunelem (trasa 1)
 ## i z przejazdem kolejowym (trasa 1027), boty, pociągi, wszystkie modele
-## aut gracza, i co kilkadziesiąt klatek przechodzi po wszystkich
-## GeometryInstance3D. Każdy materiał ma być: BaseMaterial3D unshaded albo
+## aut gracza, most z rzeką w ulewie z wybuchem bota, i co kilkadziesiąt
+## klatek przechodzi po wszystkich GeometryInstance3D oraz po materiałach
+## trzymanych w zmiennych skryptów (węzły i ich obiekty RefCounted, np.
+## migająca bariera WrongSide - przypisywana węzłom już w drzewie, czego
+## autoload MatGuard nie widzi). Do tego wszystkie shadery z shaders/
+## i ustawienia projektu (force_lambert, bez force_vertex_shading). Każdy materiał ma być: BaseMaterial3D unshaded albo
 ## specular toon/disabled bez clearcoat; ShaderMaterial unshaded, z własnym
 ## light() albo specular_toon/disabled (diffuse Burley wyłączony ustawieniem
 ## projektu force_lambert_over_burley).
@@ -20,6 +24,9 @@ const SCENES := [
 	["wąwóz", "canyon", 0, 0, 0.0],
 	["tunel", "autostrada", 1, 1, 60000.0],
 	["przejazd", "autostrada", 1027, 8, 5000.0],
+	# Most nad rzeką (trasa 33 jak structure_drive_test most): ulewa
+	# wymuszona jak w weather_shot, wybuch bota (Explosion).
+	["most_ulewa_wybuch", "autostrada", 33, 2, 0.0],
 ]
 
 var force_lambert := false
@@ -34,6 +41,9 @@ var main
 var d_end := 0.0
 var body_i := 0
 var fails := 0
+var river_seen := false
+var boom_seen := false
+var wrong_seen := false
 
 
 func _initialize() -> void:
@@ -48,7 +58,35 @@ func _initialize() -> void:
 		force_lambert = false
 	_check(force_lambert, "project.godot: force_lambert_over_burley (i .mobile) włączone")
 	_check(root.has_node("MatGuard"), "autoload MatGuard (MaterialSafe) działa")
+	var fv := false
+	for k in ["rendering/shading/overrides/force_vertex_shading", "rendering/shading/overrides/force_vertex_shading.mobile"]:
+		if bool(ProjectSettings.get_setting(k, false)):
+			fv = true
+	_check(not fv, "project.godot: bez force_vertex_shading (light_compute_vertex ma normalize(V+L) w half)")
+	_check_shaders()
 	_next()
+
+
+## Każdy shader spatial z shaders/ (też te, których dana scena nie użyje:
+## ocean, ground_river...) - jak ShaderMaterial z domyślnymi parametrami.
+func _check_shaders() -> void:
+	var n := 0
+	var bad_sh: Array = []
+	for fn in DirAccess.get_files_at("res://shaders"):
+		if not fn.ends_with(".gdshader"):
+			continue
+		var sh = load("res://shaders/" + fn)
+		if not sh is Shader or (sh as Shader).get_mode() != Shader.MODE_SPATIAL:
+			continue
+		n += 1
+		var sm := ShaderMaterial.new()
+		sm.shader = sh
+		var why := MaterialSafe.issue(sm, force_lambert)
+		if why != "":
+			bad_sh.append(why)
+	for l in bad_sh:
+		print("  NARUSZENIE: " + l)
+	_check(bad_sh.is_empty() and n > 0, "shadery spatial w shaders/: %d, naruszeń %d" % [n, bad_sh.size()])
 
 
 func _check(ok: bool, what: String) -> void:
@@ -85,6 +123,12 @@ func _next() -> void:
 
 
 func _scan(n: Node) -> void:
+	if n.name == "River":
+		river_seen = true
+	if n is Explosion:
+		boom_seen = true
+	if n.get("_wrong") != null:
+		wrong_seen = true
 	if n is GeometryInstance3D and (n as GeometryInstance3D).is_visible_in_tree():
 		nodes_seen += 1
 		for m in MaterialSafe.node_materials(n):
@@ -94,8 +138,47 @@ func _scan(n: Node) -> void:
 				bad[m.get_instance_id()] = "%s [%s %s] w %s" % [why, m.get_class(), _mname(m), _short(n)]
 		if (n is Label3D or n is SpriteBase3D) and n.get("shaded") == true:
 			bad[n.get_instance_id()] = "Label3D/Sprite3D shaded w %s" % _short(n)
+	_scan_vars(n, n, 0)
 	for c in n.get_children():
 		_scan(c)
+
+
+## Materiały w zmiennych skryptu (też w tablicach i słownikach) - mogą
+## trafić na węzeł już obecny w drzewie, poza zasięgiem MatGuard.
+## Obiekty RefCounted ze skryptem (np. WrongSide) - jeden poziom w głąb.
+func _scan_vars(o: Object, owner_n: Node, depth: int) -> void:
+	if o.get_script() == null:
+		return
+	for pr in o.get_property_list():
+		if not (int(pr["usage"]) & PROPERTY_USAGE_SCRIPT_VARIABLE):
+			continue
+		var v = o.get(pr["name"])
+		if typeof(v) == TYPE_OBJECT and not is_instance_valid(v):
+			continue
+		var vals: Array = []
+		if v is Array:
+			vals = v
+		elif v is Dictionary:
+			vals = (v as Dictionary).values()
+		else:
+			vals = [v]
+		for x in vals:
+			if typeof(x) == TYPE_OBJECT and not is_instance_valid(x):
+				continue
+			if x is Material:
+				_var_mat(x, owner_n, "%s.%s" % [o.get_class() if o != owner_n else "", pr["name"]])
+			elif depth == 0 and x is RefCounted and not x is Resource and x.get_script() != null:
+				_scan_vars(x, owner_n, depth + 1)
+
+
+func _var_mat(m: Material, owner_n: Node, what: String) -> void:
+	var id := m.get_instance_id()
+	if mats.has(id) and bad.has(id):
+		return
+	mats[id] = true
+	var why := MaterialSafe.issue(m, force_lambert)
+	if why != "" and not bad.has(id):
+		bad[id] = "%s [%s %s] w zmiennej %s węzła %s" % [why, m.get_class(), _mname(m), what, _short(owner_n)]
 
 
 func _mname(m: Material) -> String:
@@ -121,6 +204,14 @@ func _process(_d: float) -> bool:
 		f += 1
 		if f > 20:
 			_next()
+	elif SCENES[si][0].contains("ulewa") and main != null and f > 5:
+		var w := {"cloud": 1.0, "rain": 2.0, "fog": 0.35, "kind": "rain"}
+		main._weather_now = w
+		main._wx_smooth = {"cloud": w["cloud"], "fog": w["fog"]}
+		main._update_weather_look(0.0)
+		main._rain_target = w["rain"]
+		main._update_rain(_d)
+		main.car.rain = 2.0
 	return false
 
 
@@ -169,6 +260,10 @@ func _physics_process(_d: float) -> bool:
 			main._spawn_bot(d0 + 60.0, 0, 84.0)
 	if f < 8:
 		return false
+	if sc[0].contains("wybuch") and f % 90 == 0 and f <= 270:
+		var who: StuntCar = main._bots[0] if not main._bots.is_empty() else main.car
+		main._explode(who)
+		print("  wybuch (%s) w klatce %d" % [who.name, f])
 	var p: float = main._last_safe_dist
 	main._grace_t = 1.0
 	if d_end > p:
@@ -197,6 +292,9 @@ func _physics_process(_d: float) -> bool:
 
 func _end() -> bool:
 	print("przeskanowano: %d przebiegów, %d węzłów geometrii, %d różnych materiałów" % [scans, nodes_seen, mats.size()])
+	_check(river_seen, "rzeka pod mostem (River) przeskanowana")
+	_check(boom_seen, "wybuch (Explosion) przeskanowany")
+	_check(wrong_seen, "WrongSide (bariera zła jezdnia) przeskanowany")
 	var lines: Array = bad.values()
 	lines.sort()
 	for l in lines:

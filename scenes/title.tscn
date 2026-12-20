@@ -31,11 +31,13 @@ fog_sun_scatter = 0.15
 fog_aerial_perspective = 0.5
 
 [sub_resource type="StandardMaterial3D" id="Material_road"]
+specular_mode = 2
 albedo_color = Color(0.56, 0.57, 0.62, 1)
 roughness = 0.85
 metallic_specular = 0.3
 
 [sub_resource type="StandardMaterial3D" id="Material_pillar"]
+specular_mode = 2
 albedo_color = Color(0.82, 0.62, 0.22, 1)
 roughness = 0.7
 

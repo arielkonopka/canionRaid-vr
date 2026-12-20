@@ -15,7 +15,13 @@
 varying float safe_specular;
 
 void light() {
-	float ndl = dot(NORMAL, LIGHT);
+	// Bez rozmiaru światła A (silnik: NdotL = min(A + N.L, 1)): A > 0 tylko
+	// przy miękkich cieniach kierunkowych, a soft_shadow_filter_quality = 0
+	// i żadne światło gry nie ma light_size.
+	// ATTENUATION 0 (cień, poza zasięgiem lampy): nic do dodania, taniej
+	// (jak wbudowane attenuation > HALF_FLT_MIN; return w light() Godot
+	// nie przyjmuje).
+	float ndl = ATTENUATION > 0.0 ? dot(NORMAL, LIGHT) : -1.0;
 	float cndl = clamp(ndl, 0.0, 1.0);
 	if (METALLIC < 1.0) {
 		DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * cndl * (1.0 / PI);
@@ -37,6 +43,8 @@ void light() {
 		float m = 1.0 - ldh;
 		float m2 = m * m;
 		vec3 fr = f0 + (f90 - f0) * (m2 * m2 * m);
-		SPECULAR_LIGHT += cndl * d * vis * fr * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT;
+		// Silnik po light() przepisuje SPECULAR_LIGHT do half (max 65504):
+		// lód (ROUGHNESS 0,04) pod kątem ślizgowym dałby inf -> NaN dalej.
+		SPECULAR_LIGHT = min(SPECULAR_LIGHT + cndl * d * vis * fr * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT, vec3(30000.0));
 	}
 }
