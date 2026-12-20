@@ -264,7 +264,11 @@ func _make(k: int) -> Dictionary:
 		12:
 			base = NAN
 			for b in bases:
-				if not _busy(b - 100.0, b + 200.0):
+				# Nie w mieście ani w stopniowaniu przed nim (przegląd gęstości:
+				# plama ze znakiem A-15 w strefie 30-70 km/h - tam to nie
+				# pułapka). Bez planu (Python, testy) jak dotąd.
+				if not _busy(b - 100.0, b + 200.0) \
+						and not _slow_zone(b - sign_dist(lvl) - 300.0, b + float(PATCH_LEN[lvl]) + 300.0):
 					base = b
 					break
 			if is_nan(base):
@@ -305,6 +309,14 @@ func _plan_busy(d0: float, d1: float) -> bool:
 	return not (p.limit_changes(d0, d1).is_empty() and p.stations_between(d0, d1s).is_empty()
 			and p.workshops_between(d0, d1s).is_empty() and p.jumps_between(d0, d1).is_empty()
 			and p.cities_between(d0, d1).is_empty())
+
+
+## Miasto albo ograniczenie przed nim w [d0, d1] (bez planu - nie).
+## Stopniowanie maleje w stronę miasta, więc wystarczą oba końce.
+func _slow_zone(d0: float, d1: float) -> bool:
+	var p: HighwayPlan = structures.plan if structures else null
+	return p != null and (not p.cities_between(d0, d1).is_empty()
+			or p.limit_at(d0) < HighwayPlan.LIMIT_HIGHWAY or p.limit_at(d1) < HighwayPlan.LIMIT_HIGHWAY)
 
 
 ## Pułapki, których zapowiedź albo treść wypada w [d0, d1).

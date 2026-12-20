@@ -854,6 +854,15 @@ func set_hazard(on: bool) -> void:
 		mi.visible = on
 
 
+## Gwiazdki długich i awaryjnych to też MeshInstance3D w dzieciach auta -
+## pętle wyglądu (sedan/model, concept) ich nie ruszają. Inaczej auto
+## z puli po korku, przestylowane na sedana, migało awaryjnymi na stałe
+## (gwiazdki widoczne przy _hazard_on false - set_hazard(false) nic nie
+## robił; trap_drive_test korek, przegląd gęstości 2026-12-20).
+func _is_light_star(n: Node) -> bool:
+	return _hazard_stars.has(n) or _beam_stars.has(n)
+
+
 ## Ustawia rodzaj napędu i moc maksymalną [kW]. Krzywa momentu jest
 ## przeskalowana tak, żeby jej szczyt mocy P = T·ω wynosił dokładnie power_kw.
 func apply_engine(type_name: String, power_kw: float) -> void:
@@ -3436,7 +3445,7 @@ func set_body_model(kind: String) -> void:
 		gauges.position = _sedan["gauges"] + gshift
 	# Wygląd sedana: karoseria, kabina, koła, spojlery, wycieraczki.
 	for c in get_children():
-		if c is MeshInstance3D or c.name in ["SteeringColumn", "Windshield", "SpoilerSmall", "SpoilerLarge"]:
+		if (c is MeshInstance3D and not _is_light_star(c)) or c.name in ["SteeringColumn", "Windshield", "SpoilerSmall", "SpoilerLarge"]:
 			(c as Node3D).visible = not concept
 	if not concept:
 		set_spoiler(spoiler)
@@ -3718,7 +3727,7 @@ func _style_visuals(on: bool) -> void:
 	# Gracz w modelu z epoki zostaje w kokpicie sedana (inbox: "kokpit
 	# z sedana przesunięty do seat") - etap 3, na razie tylko boty.
 	for ch in get_children():
-		if ch is MeshInstance3D or ch.name in ["SteeringColumn", "Windshield", "SpoilerSmall", "SpoilerLarge"]:
+		if (ch is MeshInstance3D and not _is_light_star(ch)) or ch.name in ["SteeringColumn", "Windshield", "SpoilerSmall", "SpoilerLarge"]:
 			(ch as Node3D).visible = not on
 	if not on:
 		set_spoiler(spoiler)

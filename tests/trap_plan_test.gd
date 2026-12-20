@@ -93,6 +93,16 @@ func _invariants(tp: TrapPlan, d1: float, label: String) -> void:
 		if (t == 0 or t == 14) and tp.structures.plan != null \
 				and not tp.structures.plan.cities_between(float(tr["d"]) - TrapPlan.STRAIGHT_BEFORE, float(tr["d"]) + 550.0).is_empty():
 			_fail("%s: łuk pułapki w mieście %s" % [label, tr])
+		# Z planem (sections.structures): zwężenie za tunelem tylko ze strefą
+		# zwężenia tej pułapki (trasa 32: stacja kasowała strefę, został znak).
+		if t == 1 and tp.sections.structures != null:
+			var sz := tp.sections.zone(k)
+			if sz.is_empty() or int(sz.get("trap", -1)) != 1:
+				_fail("%s: zwężenie za tunelem bez strefy %s" % [label, tr])
+		# Plama nie w mieście ani w stopniowaniu przed nim (przegląd gęstości).
+		if t == 12 and tp.structures.plan != null \
+				and tp._slow_zone(float(tr["d"]) - TrapPlan.sign_dist(int(tr["level"])), float(tr["end"])):
+			_fail("%s: plama w strefie miasta %s" % [label, tr])
 		var need := {1: 1, 7: 3, 10: 2, 11: 6}
 		if need.has(t):
 			var ok := false
