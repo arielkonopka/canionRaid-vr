@@ -1839,10 +1839,17 @@ func _update_trains() -> void:
 ## prędkości składu w jednej klatce).
 var _trains: Array[RailTrain] = []
 func _sync_trains(p: float, delta: float) -> void:
-	for tn in _trains.duplicate():
-		if not is_instance_valid(tn):
-			_trains.erase(tn)
+	# Od końca po indeksie: erase() typowanej tablicy odrzuca zwolniony
+	# obiekt ("Attempted to erase an invalid ... TypedArray"), wpis zostawał
+	# i błąd leciał w każdym kroku fizyki.
+	var i := _trains.size()
+	while i > 0:
+		i -= 1
+		var o: Variant = _trains[i]
+		if not is_instance_valid(o):
+			_trains.remove_at(i)
 			continue
+		var tn: RailTrain = o
 		var goal: float = tn.v_nom
 		if tn.front_left > 0.0:
 			var t := maxf(float(tn.get_meta("vd", p)) - 250.0 - p, 0.0) / maxf(car.speed, 10.0)

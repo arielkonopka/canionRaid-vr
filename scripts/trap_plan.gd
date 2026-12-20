@@ -102,8 +102,10 @@ const XING_BUSH := [-1.0, -1.0, 40.0, 20.0]
 ## Pociąg na przejeździe w tylu % przypadków (decyzja: deterministycznie
 ## z kodu odcinka), zgrany z graczem jak na wiadukcie.
 const TRAIN_P := [50, 70, 85, 100]
-## Przejazd przed SegmentCode.XING_FIRST km zawsze z pociągiem - pierwsze
-## spotkanie ma pokazać pociąg (scalenie z gęstością 2026-12-20).
+## Przejazd z odcinka zaczynającego się przed SegmentCode.XING_FIRST km zawsze
+## z pociągiem - pierwsze spotkanie ma pokazać pociąg (scalenie z gęstością
+## 2026-12-20). Liczone od początku odcinka, jak wymuszenie w SegmentCode, bo
+## tor może stanąć na końcu pełnego przekroju już za XING_FIRST km.
 ## Słupki G-1a/b/c przed przejazdem [m] (poziomy 0-2).
 const G1_AT := [150.0, 100.0, 50.0]
 ## Geometria przejazdu (scena, boty): pół szerokości jezdni 1+1 w pełnym
@@ -311,7 +313,7 @@ func _make(k: int) -> Dictionary:
 			tr["whistle"] = XING_WHISTLE
 			tr["bush"] = XING_BUSH[lvl]
 			tr["train"] = SegmentCode._mix(0x7A1B0A8D, int(seg["code"])) % 100 < int(TRAIN_P[lvl]) \
-					or dx < SegmentCode.XING_FIRST * 1000.0
+					or float(k) * SEG_LEN < SegmentCode.XING_FIRST * 1000.0
 			tr["freight"] = (v & 2) != 0
 			tr["train_dir"] = 1 if (v & 4) != 0 else -1
 		9, 13:

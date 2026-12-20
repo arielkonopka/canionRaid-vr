@@ -66,7 +66,7 @@ XING_LIGHTS = [True, True, True, False]
 XING_WARN = [25.0, 18.0, 12.0, 0.0]
 XING_WHISTLE = 8.0
 XING_BUSH = [-1.0, -1.0, 40.0, 20.0]
-TRAIN_P = [50, 70, 85, 100]               # przed XING_FIRST km zawsze z pociągiem
+TRAIN_P = [50, 70, 85, 100]               # odcinek od km < XING_FIRST: zawsze z pociągiem
 G1_AT = [150.0, 100.0, 50.0]
 
 
@@ -185,7 +185,7 @@ class TrapPlan:
             tr.update(d=dx, limit=XING_LIMIT[lvl], hump=XING_HUMP[lvl], hump_len=XING_HUMP_LEN[lvl],
                       angle=XING_ANGLE[lvl], skew=1 if var & 1 else -1, gates=XING_GATES[lvl],
                       lights=XING_LIGHTS[lvl], warn=XING_WARN[lvl], whistle=XING_WHISTLE,
-                      bush=XING_BUSH[lvl], train=mix(0x7A1B0A8D, seg["code"]) % 100 < TRAIN_P[lvl] or dx < XING_FIRST * 1000.0,
+                      bush=XING_BUSH[lvl], train=mix(0x7A1B0A8D, seg["code"]) % 100 < TRAIN_P[lvl] or k * SEG_LEN < XING_FIRST * 1000.0,
                       freight=bool(var & 2), train_dir=1 if var & 4 else -1)
         elif t in (9, 13):
             z = self.sec.zone(k)
