@@ -28,8 +28,8 @@ EVENTS_BY_PHASE = {BUILD: [0, 1, 7], PEAK: [2, 3, 4, 5, 6], FADE: [0, 1, 4], RES
 # przez trap_level. Węzły 2-5 (etap 4c) jeszcze nie istnieją - poza
 # kalendarzem (1000 km), żeby nie zabierały losowań.
 UNLOCK_STRUCT = {0: 0, 2: 1, 1: 1, 3: 2, 4: 3, 6: 5, 5: 8, 7: 60}
-UNLOCK_SECTION = {0: 0, 7: 8, 4: 15, 6: 25, 3: 35, 5: 45, 1: 10, 2: 60}
-UNLOCK_TRAP = {15: 0, 0: 1, 12: 1, 7: 3, 10: 4, 6: 5, 11: 6, 1: 8, 9: 15, 8: 15,
+UNLOCK_SECTION = {0: 0, 7: 8, 4: 8, 6: 25, 3: 35, 5: 45, 1: 10, 2: 60}
+UNLOCK_TRAP = {15: 0, 0: 1, 12: 1, 7: 3, 10: 4, 6: 5, 11: 6, 1: 8, 9: 15, 8: 8,
                13: 25, 14: 120, 4: 1000, 3: 1000, 5: 1000, 2: 1000}
 UNLOCK_EVENT = {0: 0, 1: 3, 4: 6, 2: 12, 5: 18, 3: 24, 7: 30, 6: 40}
 
@@ -40,6 +40,12 @@ TRAP_SECTION = {8: 4, 13: 6, 9: 4}
 COST_STRUCT = {0: 0, 1: 1, 2: 2, 3: 1, 4: 0, 5: 1, 6: 1, 7: 2}
 COST_EVENT = {0: 0, 1: 1, 2: 1, 3: 1, 4: 1, 5: 2, 6: 2, 7: 0}
 COST_RAIN = 2
+# Pułapka z elementami sceny i botami w budżecie (decyzja 2026-12-18, 4b/4c).
+COST_TRAP = {8: 1}
+# Pierwszy przejazd kolejowy (8): pierwszy możliwy odcinek bez budowli przed
+# nim (od UNLOCK_TRAP[8]) dostaje 8, dopóki nie było go w kodzie - najwyżej
+# do tylu km (scalenie 4b z gęstością 2026-12-20, jak SegmentCode.XING_FIRST).
+XING_FIRST = 20.0
 # Szansa [%] przekroju innego niż 2+2 w fazie (pułapka i tak go wymusza).
 SECTION_P = {BUILD: 35, PEAK: 50, FADE: 25, REST: 15}
 NARROW = (4, 7)
@@ -131,6 +137,10 @@ class SegmentCode:
                 cand = [t for t in range(15) if possible(t)]
                 raw = cand[self.h(k, 4) % len(cand)] if cand else 15
             trap = raw
+            # Pierwszy przejazd kolejowy przed XING_FIRST km (jak SegmentCode).
+            if km < XING_FIRST and possible(8) and (prev is None or (prev["structure"] == 0 and prev["section"] == 0)) \
+                    and not any(c["trap"] == 8 for c in self.codes[int(UNLOCK_TRAP[8] * 1000 // SEG_LEN):k]):
+                trap = 8
         lvl_max = 3 if km >= 100 else (2 if km >= 30 else 1)
         trap_level = min(self.h(k, 5) % 4, lvl_max)
         if ph in (BUILD, FADE):
@@ -169,6 +179,8 @@ class SegmentCode:
         if trap in (0, 14):
             struct = 0                        # łuk po długiej prostej: bez budowli
             section = 0                       # i przekroju w swoim odcinku
+        if trap == 8:
+            struct = 0                        # przejazd: bez budowli w odcinku (XING_FREE)
 
         # 4. Gramatyka sąsiedztwa.
         if struct != 0:
@@ -195,12 +207,17 @@ class SegmentCode:
         prev_cost = prev["cost"] if prev else 0
         # Budowla bez kosztu (podjazd) zostaje - jej wycięcie nic nie daje,
         # a zostawiało pas dla wolnych bez podjazdu (ziarno 5 z pogodą).
-        if cost(struct, event, d_mid) + prev_cost > COST_MAX and COST_STRUCT[struct] > 0:
+        t_cost = COST_TRAP.get(trap, 0)
+        if cost(struct, event, d_mid) + t_cost + prev_cost > COST_MAX and COST_STRUCT[struct] > 0:
             if trap in TRAP_STRUCT:
                 trap = 15
             struct = 0
-        if cost(struct, event, d_mid) + prev_cost > COST_MAX:
+        if cost(struct, event, d_mid) + t_cost + prev_cost > COST_MAX:
             event = 0
+        # Nadal ponad budżet (ulewa) - pułapka z kosztem przepada.
+        if cost(struct, event, d_mid) + t_cost + prev_cost > COST_MAX and t_cost > 0:
+            trap = 15
+            t_cost = 0
 
         if trap == 15:
             trap_level = 0
@@ -212,7 +229,7 @@ class SegmentCode:
                    variant=self.h(k, 12) % 8, trap=trap, trap_at=trap_at,
                    trap_level=trap_level, event=event, ev_level=ev_level,
                    accent=self.h(k, 13) % 8)
-        seg["cost"] = cost(struct, event, d_mid)
+        seg["cost"] = cost(struct, event, d_mid) + t_cost
         seg["code"] = pack(seg)
         return seg
 

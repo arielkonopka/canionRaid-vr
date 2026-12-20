@@ -282,6 +282,16 @@ func _drive_step(delta: float) -> void:
 		if ks < LOW_SHOULDER:
 			target_off = _x_shoulder_off()
 		low_stop = ks < 3.0 or (ks < LOW_SHOULDER and _lead_gap < 15.0 and _lead_v < 0.5)
+	# Przejazd kolejowy zamknięty (pułapka 8): spokojny kierowca staje na
+	# swoim miejscu w kolejce przed zaporą (main.crossing_slot); furiat
+	# i ekstremista jadą dalej (zapora to lekka rura, pociąg ma kolizję).
+	if rage < 0.05 and not extremist_persona() and main and main.has_method("crossing_slot"):
+		var xs: float = main.crossing_slot(get_instance_id(), dist, car.speed)
+		if xs < INF:
+			var kx := maxf(xs - dist, 0.0)
+			target_kmh = minf(target_kmh, sqrt(2.0 * XING_DECEL * kx) * 3.6)
+			if kx < 2.5 or (kx < 60.0 and _lead_gap < 12.0 and _lead_v < 0.5):
+				low_stop = true
 	if extremist:
 		_x_out = _extremist_step(delta, best, right)
 		var ln := int(_x_out["lane"])
@@ -719,9 +729,19 @@ func _update_rail(delta: float) -> bool:
 	var ks := maxf(_low_stop_d() - dist, 0.0) if low else INF
 	if low:
 		v_goal = minf(v_goal, sqrt(2.0 * LOW_DECEL * ks))
+	# Przejazd kolejowy zamknięty: na szynie boty się nie widzą - każdy ma
+	# swoje miejsce w kolejce (main.crossing_slot).
+	var xs2 := INF
+	if rage < 0.05 and persona != "extremist" and main.has_method("crossing_slot"):
+		xs2 = main.crossing_slot(get_instance_id(), dist, _rail_v)
+		if xs2 < INF:
+			v_goal = minf(v_goal, sqrt(2.0 * XING_DECEL * maxf(xs2 - dist, 0.0)))
 	_rail_v = move_toward(_rail_v, v_goal, 5.0 * delta)
 	var d_prev := dist
 	dist += _rail_v * delta
+	if xs2 < INF and dist > xs2 and d_prev <= xs2 + 0.01:
+		dist = xs2
+		_rail_v = 0.0
 	if d_prev <= _low_hit - LOW_HIT_BACK and dist > _low_hit - LOW_HIT_BACK:
 		# Wysoki na szynie (bez kolizji) dojechał do belki - furiat albo
 		# za późno zauważony. Fizyki tu nie włączamy (poza budżetem Questa,
@@ -935,6 +955,7 @@ func _extremist_step(delta: float, best: Dictionary, right: Vector3) -> Dictiona
 ## Niski wiadukt (pułapka 7) przed autem z wysoką zabudową (StuntCar.cargo_h
 ## ponad prześwit z TrapPlan): czoło pomostu w _low_hit, co 0,5 s; _low_d -
 ## to samo, o ile da się jeszcze stanąć (> LOW_MIN). Zwraca, czy _low_d jest.
+const XING_DECEL := 3.0                # [m/s²] dojazd do miejsca przed przejazdem
 const LOW_STOP := 40.0                 # postój pierwszego przed czołem [m]
 const LOW_GAP := 15.0                  # odstęp kolejnych miejsc w kolejce [m]
 const LOW_SLOTS := 6                   # miejsc w kolejce (dalej od nowa)

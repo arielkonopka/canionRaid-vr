@@ -2,14 +2,15 @@ extends SceneTree
 ## Dźwięk uderzenia w pachołek / słupek (ConeAudio). Część 1 bez sceny:
 ## próbki (długość, szczyt, cisza na końcu), głośność rośnie z prędkością,
 ## pula głosów nie przekroczona przy 20 uderzeniach naraz. Część 2 w grze:
-## Autostrada 33 od 27,5 km (roboty 28,5-29,4 km: słupki i pachołki),
+## Autostrada 33 od 40 km (roboty 43,8-45,0 km: słupki i pachołki; strefa
+## 28,5-29,4 km przepadła po gęstości i 4b 2026-12-20),
 ## auto prowadzone po linii pachołków, prędkość rośnie w strefie 6 -> 32 m/s.
 ## Każdy przewrócony pachołek - dokładnie jeden dźwięk.
 ##   godot --headless --xr-mode off -s res://tests/cone_audio_test.gd </dev/null
 ##   (z katalogiem: zapisuje próbki WAV)  ... -- /katalog
 
 const TRACK := 33
-const START := 27500.0
+const START := 40000.0
 const V_IN := 6.0
 const V_OUT := 32.0
 

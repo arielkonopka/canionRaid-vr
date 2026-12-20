@@ -74,8 +74,8 @@ const EVENTS_BY_PHASE := {"build": [0, 1, 7], "peak": [2, 3, 4, 5, 6], "fade": [
 ## nie istnieją - do ich zrobienia poza kalendarzem (1000 km), żeby nie
 ## zabierały losowań; 4c wpisze tu km.
 const UNLOCK_STRUCT := {0: 0, 2: 1, 1: 1, 3: 2, 4: 3, 6: 5, 5: 8, 7: 60}
-const UNLOCK_SECTION := {0: 0, 7: 8, 4: 15, 6: 25, 3: 35, 5: 45, 1: 10, 2: 60}
-const UNLOCK_TRAP := {15: 0, 0: 1, 12: 1, 7: 3, 10: 4, 6: 5, 11: 6, 1: 8, 9: 15, 8: 15,
+const UNLOCK_SECTION := {0: 0, 7: 8, 4: 8, 6: 25, 3: 35, 5: 45, 1: 10, 2: 60}
+const UNLOCK_TRAP := {15: 0, 0: 1, 12: 1, 7: 3, 10: 4, 6: 5, 11: 6, 1: 8, 9: 15, 8: 8,
 		13: 25, 14: 120, 4: 1000, 3: 1000, 5: 1000, 2: 1000}
 const UNLOCK_EVENT := {0: 0, 1: 3, 4: 6, 2: 12, 5: 18, 3: 24, 7: 30, 6: 40}
 
@@ -87,6 +87,19 @@ const TRAP_SECTION := {8: 4, 13: 6, 9: 4}
 const COST_STRUCT := {0: 0, 1: 1, 2: 2, 3: 1, 4: 0, 5: 1, 6: 1, 7: 2}
 const COST_EVENT := {0: 0, 1: 1, 2: 1, 3: 1, 4: 1, 5: 2, 6: 2, 7: 0}
 const COST_RAIN := 2
+## Pułapka z elementami sceny i botami (decyzja użytkownika 2026-12-18, etap
+## 4b/4c): przejazd kolejowy (pociąg z kolizją, kolejka botów) w budżecie -
+## w tym samym odcinku nie trafi się do tego waśń ani ulewa.
+const COST_TRAP := {8: 1}
+## Pierwszy przejazd kolejowy (8): od UNLOCK_TRAP[8] pierwszy odcinek poza
+## odpoczynkiem, gdzie 8 jest możliwa, a poprzedni odcinek nie ma budowli ani
+## przekroju (inaczej TrapPlan nie ma miejsca), dostaje 8, dopóki nie było jej
+## w kodzie - najwyżej do XING_FIRST km. Przejazd przed XING_FIRST km jest
+## zawsze z pociągiem (TrapPlan). Scalenie 4b z gęstością 2026-12-20;
+## użytkownik w goglach: "nie widziałem ani mostów, ani pociągów" - samym
+## losowaniem pierwszy przejazd wypadał w grze na km 9-65.
+const XING_FIRST := 20.0
+const TRAP_XING := 8
 ## Szansa [%] przekroju innego niż 2+2 w fazie (pułapka i tak go wymusza;
 ## etap 2, 2026-11-14: bez tego ~70% trasy miało inny przekrój).
 const SECTION_P := {"build": 35, "peak": 50, "fade": 25, "rest": 15}
@@ -179,6 +192,14 @@ func _possible(t: int, k: int, km: float, narrow_run: int) -> bool:
 	return not (narrow and narrow_run >= NARROW_MAX - 1)
 
 
+## Czy od odblokowania przejazdu (UNLOCK_TRAP[8]) do k-1 był już kod z 8.
+func _xing_before(k: int) -> bool:
+	for j in range(int(floor(float(UNLOCK_TRAP[TRAP_XING]) * 1000.0 / SEG_LEN)), k):
+		if int(_codes[j]["trap"]) == TRAP_XING:
+			return true
+	return false
+
+
 func _make(k: int) -> Dictionary:
 	var km := k * SEG_LEN / 1000.0
 	var ph := phase(k)
@@ -216,6 +237,9 @@ func _make(k: int) -> Dictionary:
 					cand.append(t)
 			raw = cand[_h(k, 4) % cand.size()] if not cand.is_empty() else TRAP_NONE
 		trap = raw
+		if km < XING_FIRST and _possible(TRAP_XING, k, km, narrow_run) \
+				and (prev.is_empty() or (int(prev["structure"]) == 0 and int(prev["section"]) == 0)) and not _xing_before(k):
+			trap = TRAP_XING
 	var lvl_max := 3 if km >= 100.0 else (2 if km >= 30.0 else 1)
 	var trap_level := mini(_h(k, 5) % 4, lvl_max)
 	if ph == BUILD or ph == FADE:
@@ -259,6 +283,10 @@ func _make(k: int) -> Dictionary:
 		# Łuk po długiej prostej: bez budowli i przekroju w swoim odcinku.
 		structure = 0
 		section = 0
+	if trap == TRAP_XING:
+		# Przejazd: bez budowli w swoim odcinku (TrapPlan.XING_FREE 400 m) -
+		# inaczej przepadał i i tak zabierał budżet (COST_TRAP).
+		structure = 0
 
 	# 4. Gramatyka sąsiedztwa.
 	if structure != 0:
@@ -283,12 +311,17 @@ func _make(k: int) -> Dictionary:
 	var prev_cost: int = int(prev["cost"]) if not prev.is_empty() else 0
 	# Budowla bez kosztu (podjazd) zostaje - jej wycięcie nic nie daje,
 	# a zostawiało pas dla wolnych bez podjazdu (ziarno 5 z pogodą).
-	if _cost(structure, event, d_mid) + prev_cost > COST_MAX and int(COST_STRUCT[structure]) > 0:
+	var t_cost := int(COST_TRAP.get(trap, 0))
+	if _cost(structure, event, d_mid) + t_cost + prev_cost > COST_MAX and int(COST_STRUCT[structure]) > 0:
 		if TRAP_STRUCT.has(trap):
 			trap = TRAP_NONE
 		structure = 0
-	if _cost(structure, event, d_mid) + prev_cost > COST_MAX:
+	if _cost(structure, event, d_mid) + t_cost + prev_cost > COST_MAX:
 		event = 0
+	# Nadal ponad budżet (ulewa) - pułapka z kosztem przepada.
+	if _cost(structure, event, d_mid) + t_cost + prev_cost > COST_MAX and t_cost > 0:
+		trap = TRAP_NONE
+		t_cost = 0
 
 	if trap == TRAP_NONE:
 		trap_level = 0
@@ -300,7 +333,7 @@ func _make(k: int) -> Dictionary:
 			"variant": _h(k, 12) % 8, "trap": trap, "trap_at": trap_at,
 			"trap_level": trap_level, "event": event, "ev_level": ev_level,
 			"accent": _h(k, 13) % 8}
-	s["cost"] = _cost(structure, event, d_mid)
+	s["cost"] = _cost(structure, event, d_mid) + t_cost
 	s["code"] = pack(s)
 	return s
 

@@ -1,6 +1,6 @@
 extends SceneTree
 ## Przekroje jezdni w grze (SectionPlan, etap 2; zlecenie etap2-przekroje
-## pkt 5). Autostrada 33 (zwężenie 14,1-16,5 km). Gracz jedzie do
+## pkt 5). Autostrada 49 (zwężenie 15,9-18,6 km). Gracz jedzie do
 ## strefy szybko, w strefie 26 m/s (~94 km/h) środkiem otwartego pasa
 ## (lanes_at - jak kierowca, który patrzy na pachołki). Sprawdza:
 ## pachołki i znaki stoją, gracz nie przewraca pachołków, przewraca je,
@@ -9,17 +9,18 @@ extends SceneTree
 ##   godot --headless --xr-mode off -s res://tests/section_drive_test.gd </dev/null
 ##   (zrzuty: godot --xr-mode off -s res://tests/section_drive_test.gd -- KATALOG)
 
-## Strefy (trasa z TRACKS): zwężenie 14,1-16,5 km (33), roboty 39,6-41,1 km,
+## Strefy (trasa z TRACKS): zwężenie 15,9-18,6 km (49; na 33 strefa przepadła
+## po scaleniu z 4b 2026-12-20), roboty 39,6-41,1 km,
 ## 1+1 55,2-57,3 km, 3+3 61,2-63,6 km (trasa 6), 2+1 56,7-58,5 km (8;
 ## na trasie 63 strefa 2+1 tuż za zwężeniem miała 0,5% próbek botów na
 ## zamkniętym pasie, powtarzalnie).
 ## Od gęstości pułapek 2026-12-19 strefy bez pułapki przekroju (zwężenie za
 ## tunelem, trudniejsze roboty, drzewa, przejazd).
-const ZONES := {"zwezenie": [14100.0, 16500.0], "roboty": [39600.0, 41100.0], "jedna": [55200.0, 57300.0],
+const ZONES := {"zwezenie": [15900.0, 18600.0], "roboty": [39600.0, 41100.0], "jedna": [55200.0, 57300.0],
 		"dwa": [56700.0, 58500.0], "trzy": [61200.0, 63600.0]}
 const LIMITS := {"zwezenie": 100.0, "roboty": 80.0, "jedna": 90.0, "dwa": 90.0, "trzy": 140.0}
 ## Trasa (EndlessTrack.test_seed).
-const TRACKS := {"zwezenie": 33, "roboty": 6, "jedna": 6, "trzy": 6, "dwa": 8}
+const TRACKS := {"zwezenie": 49, "roboty": 6, "jedna": 6, "trzy": 6, "dwa": 8}
 var kind := "zwezenie"
 var ZONE_FROM := 10800.0
 var ZONE_TO := 12000.0

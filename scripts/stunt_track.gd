@@ -222,7 +222,7 @@ func build() -> void:
 		var hrng := RandomNumberGenerator.new()
 		hrng.seed = hash([hwy_plan.seed_value, int(float(_samples[0]["dist"]))])
 		for n in HighwayScenery.build(_samples, hwy_plan, hrng,
-				HighwayScenery.edges_for(float(_samples[0]["width"])), hwy_structures):
+				HighwayScenery.edges_for(float(_samples[0]["width"])), hwy_structures, hwy_traps):
 			_adopt(n)
 		Perf.add("hwy_scenery", t0)
 		if not await _slice():
@@ -411,7 +411,10 @@ static func sample_segments(track: Array, start: Dictionary, step: float) -> Arr
 			push_warning("StuntTrack: nieznana nawierzchnia '%s', przyjmuję suchą." % surface)
 			surface = "dry"
 
-		var steps := maxi(1, int(ceil(seg_len / step)))
+		# Garb (przejazd kolejowy, pułapka 8): gęstsze próbki ("step")
+		# i wysokość garbu dodana do próbek - stan dalej bez zmian.
+		var hump: Dictionary = seg.get("hump", {})
+		var steps := maxi(1, int(ceil(seg_len / float(seg.get("step", step)))))
 		var ds := seg_len / float(steps)
 
 		for i in range(steps):
@@ -429,7 +432,7 @@ static func sample_segments(track: Array, start: Dictionary, step: float) -> Arr
 			up = up.rotated(fwd, b)
 
 			out.append({
-				"pos": pos,
+				"pos": pos if hump.is_empty() else pos + Vector3.UP * TrapPlan.hump_y(hump, dist),
 				"fwd": fwd,
 				"right": right,
 				"up": up,
@@ -1174,6 +1177,24 @@ func _road_sign(dist: float, kind: String, value := 0, plate := "", lift := 0.0)
 						var sl := _sign_box(root, Vector3(0.03, 0.09, 0.01), face + Vector3(0.07 * k, -0.07, 0.03), sym)
 						sl.rotation = Vector3(0, 0, 0.6 * k)
 						_sign_box(root, Vector3(0.03, 0.1, 0.01), face + Vector3(0.045 * k, 0.03, 0.03), sym)
+				"A-9":
+					# Przejazd z zaporami: płotek (dwie belki na trzech słupkach).
+					for k in [-1.0, 0.0, 1.0]:
+						_sign_box(root, Vector3(0.03, 0.2, 0.01), face + Vector3(0.11 * k, -0.07, 0.03), sym)
+					for k in [-0.03, -0.11]:
+						_sign_box(root, Vector3(0.3, 0.03, 0.01), face + Vector3(0, k, 0.03), sym)
+				"A-10":
+					# Przejazd bez zapór: parowóz (kocioł, budka, komin, koła).
+					_sign_box(root, Vector3(0.2, 0.08, 0.01), face + Vector3(-0.02, -0.08, 0.03), sym)
+					_sign_box(root, Vector3(0.07, 0.15, 0.01), face + Vector3(0.1, -0.05, 0.03), sym)
+					_sign_box(root, Vector3(0.035, 0.07, 0.01), face + Vector3(-0.09, 0.0, 0.03), sym)
+					for k in [-0.08, 0.0, 0.08]:
+						_sign_box(root, Vector3(0.045, 0.045, 0.01), face + Vector3(k, -0.15, 0.03), sym)
+				"A-11a":
+					# Próg / garb: łuk na linii jezdni.
+					_sign_box(root, Vector3(0.36, 0.03, 0.01), face + Vector3(0, -0.15, 0.03), sym)
+					_sign_box(root, Vector3(0.14, 0.06, 0.01), face + Vector3(0, -0.11, 0.03), sym)
+					_sign_box(root, Vector3(0.08, 0.03, 0.01), face + Vector3(0, -0.07, 0.03), sym)
 				"A-19":
 					# Boczny wiatr: rękaw na maszcie, wydęty w prawo.
 					_sign_box(root, Vector3(0.025, 0.3, 0.01), face + Vector3(-0.11, -0.05, 0.03), sym)
@@ -2328,18 +2349,21 @@ func _build_highway() -> void:
 		elif not prev.is_empty():
 			var q := prev
 			# Przerwa w barierce: przejazd aut z naprzeciwka na roboty (2b).
-			if not (hwy_sections and hwy_sections.median_gap(float(smp["dist"]))):
+			# Przejazd kolejowy (pułapka 8): bez barier przy torze.
+			var xgap := _xing_gap(float(smp["dist"])) or _xing_gap(float(q["d"]))
+			if not (hwy_sections and hwy_sections.median_gap(float(smp["dist"]))) and not xgap:
 				_median_seg(q, p, rh)
 			# Pas rozdziału i pobocza z kolizją (przegląd PR #7: bez niej auto
 			# zepchnięte ~0,5 m za krawędź spadało pod nasyp); nasyp w "terrain".
 			_quad_facing(grass, faces, q["md_r"], p["md_r"], p["md_l"], q["md_l"], Vector3.UP)
 			# Aleja drzew (pułapka 9): bez barierki po prawej - drzewa tuż
 			# za poboczem to właśnie ta pułapka.
-			if not _tree_trap_at(float(smp["dist"])):
+			if not _tree_trap_at(float(smp["dist"])) and not xgap:
 				_quad_facing(metal, faces, q["gr0"], p["gr0"], p["gr1"], q["gr1"], -rh)
 				_quad_facing(metal, none, q["gr0"], p["gr0"], p["gr1"], q["gr1"], rh)
-			_quad_facing(metal, faces, q["gl0"], p["gl0"], p["gl1"], q["gl1"], rh)
-			_quad_facing(metal, none, q["gl0"], p["gl0"], p["gl1"], q["gl1"], -rh)
+			if not xgap:
+				_quad_facing(metal, faces, q["gl0"], p["gl0"], p["gl1"], q["gl1"], rh)
+				_quad_facing(metal, none, q["gl0"], p["gl0"], p["gl1"], q["gl1"], -rh)
 			if p["nr"] or q["nr"]:
 				_quad_facing(metal, faces, q["nl0"], p["nl0"], p["nl1"], q["nl1"], rh)
 				_quad_facing(metal, none, q["nl0"], p["nl0"], p["nl1"], q["nl1"], -rh)
@@ -2811,8 +2835,12 @@ func _build_section_items() -> void:
 				_road_sign(d, "curve_r" if kind == "A-1" else "curve_l", 0, String(plates.get(snappedf(d, 0.1), "")))
 			"A-15":
 				_road_sign(d, "slippery")
-			"A-12c", "A-19", "A-30":
+			"A-12c", "A-19", "A-30", "A-9", "A-10", "A-11a":
 				_road_sign(d, kind)
+			"G-1a", "G-1b", "G-1c":
+				_g1_post(d, 3 - "abc".find(kind.substr(3)))
+			"crossing":
+				_build_crossing(d)
 			"B-16":
 				_road_sign(d, "B-16", int(round(_low_clear(d + 400.0) * 10.0)))
 			"clearance_bar":
@@ -3093,6 +3121,291 @@ func _closed_barrier(xf: Transform3D) -> void:
 		_sign_box(root, Vector3(1.6, 0.3, 0.12), Vector3(-3.2 + i * 1.6, 0.9, 0), mats["red"] if i % 2 == 0 else mats["white"])
 	for sx in [-4.0, 4.0]:
 		_sign_box(root, Vector3(0.1, 1.0, 0.1), Vector3(sx, 0.5, 0), mats["post"])
+
+
+# --------------------------------------------------------------------------
+# Przejazd kolejowy (pułapka 8, etap 4b; TrapPlan.crossing_at). Tor w poziomie
+# jezdni przez obie jezdnie 1+1 (druga zamknięta), płyty przejazdu, nasyp
+# i słupy trakcyjne do XING_REACH m (zapowiedź naturalna z daleka), zapory
+# i światła wg poziomu (ruch: RailCrossing, stan: xr_main), krzyże G-3,
+# budka i zarośla zasłaniające tor. Prawie wszystko w jednej siatce
+# z kolorami wierzchołków (Quest: mało wywołań rysowania).
+# --------------------------------------------------------------------------
+
+const XING_REACH := 1000.0             # tor w obie strony od drogi [m]
+const XING_SLEEPERS := 60.0            # podkłady do tylu m od drogi
+const XING_POLE_STEP := 55.0
+
+
+## Bez barier w d (tor przejazdu przecina pobocza i pas rozdziału).
+func _xing_gap(d: float) -> bool:
+	if hwy_traps == null:
+		return false
+	var tr := hwy_traps.crossing_at(d)
+	return not tr.is_empty() and absf(d - float(tr["d"])) < TrapPlan.crossing_gap(tr)
+
+
+func _vcol_mat() -> Material:
+	if not _shared_mats.has("vcol"):
+		var m := StandardMaterial3D.new()
+		m.vertex_color_use_as_albedo = true
+		m.roughness = 0.8
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_shared_mats["vcol"] = m
+	return _shared_mats["vcol"]
+
+
+func _vc_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, col: Color) -> void:
+	st.set_color(col)
+	st.set_normal(n)
+	st.add_vertex(a); st.add_vertex(b); st.add_vertex(c)
+	st.add_vertex(a); st.add_vertex(c); st.add_vertex(d)
+
+
+## Prostopadłościan z kolorem wierzchołków (materiał bez odrzucania ścian -
+## kolejność wierzchołków bez znaczenia, normalne jawnie).
+func _vc_box(st: SurfaceTool, xf: Transform3D, size: Vector3, col: Color) -> void:
+	var h := size * 0.5
+	var bx := xf.basis.x.normalized()
+	var by := xf.basis.y.normalized()
+	var bz := xf.basis.z.normalized()
+	for ax in [[bx, by, bz, h.x, h.y, h.z], [by, bz, bx, h.y, h.z, h.x], [bz, bx, by, h.z, h.x, h.y]]:
+		var n: Vector3 = ax[0]
+		var u: Vector3 = ax[1]
+		var v: Vector3 = ax[2]
+		var hn: float = ax[3]
+		var hu: float = ax[4]
+		var hv: float = ax[5]
+		for sg in [-1.0, 1.0]:
+			var c: Vector3 = xf.origin + n * hn * sg
+			_vc_quad(st, c - u * hu - v * hv, c + u * hu - v * hv, c + u * hu + v * hv, c - u * hu + v * hv, n * sg, col)
+
+
+## Słupek wskaźnikowy G-1a/b/c (3, 2, 1 czerwone skośne pasy) po prawej.
+func _g1_post(d: float, stripes: int) -> void:
+	var root := _node_at("G1", d)
+	root.set_meta("sign", "G-1")
+	root.set_meta("d", d)
+	var fwd_h := (-root.basis.z * Vector3(1, 0, 1)).normalized()
+	root.basis = Basis.looking_at(fwd_h, Vector3.UP)
+	var x := float(_sample_near(d)["width"]) * 0.5 + 1.2
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_vc_box(st, Transform3D(Basis(), Vector3(x, 0.6, -0.03)), Vector3(0.08, 1.2, 0.05), Color(0.55, 0.56, 0.58))
+	_vc_box(st, Transform3D(Basis(), Vector3(x, 1.45, 0.0)), Vector3(0.3, 1.0, 0.03), Color(0.95, 0.95, 0.93))
+	for i in stripes:
+		var y := 1.45 + 0.3 - 0.3 * float(i)
+		_vc_box(st, Transform3D(Basis(Vector3.BACK, 0.5), Vector3(x, y, 0.02)), Vector3(0.33, 0.08, 0.01), Color(0.8, 0.08, 0.06))
+	st.set_material(_vcol_mat())
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mi)
+
+
+## Punkt na jezdni (układ kawałka): dystans dd, x w prawo od osi naszej
+## jezdni, dy w górę.
+func _xing_pt(inv: Transform3D, dd: float, x: float, dy: float) -> Vector3:
+	var t := inv * transform_at_distance(dd)
+	return t.origin + t.basis.x * x + Vector3.UP * dy
+
+
+func _build_crossing(d: float) -> void:
+	if hwy_traps == null:
+		return
+	var tr := hwy_traps.crossing_at(d)
+	if tr.is_empty() or absf(float(tr["d"]) - d) > 0.01:
+		return
+	# Gwizd i turkot pociągu liczone w tle teraz, nie w klatce wypuszczenia.
+	RailTrain.prebake()
+	var inv := global_transform.affine_inverse()
+	var lvl := int(tr["level"])
+	var xf0 := inv * transform_at_distance(d)
+	var c0 := xf0.origin
+	var fh := (-xf0.basis.z * Vector3(1, 0, 1)).normalized()
+	var rh := fh.cross(Vector3.UP).normalized()
+	var th := deg_to_rad(float(tr["angle"]))
+	var sk := float(tr["skew"])
+	var cot := cos(th) / sin(th)
+	var rdir := (rh * sin(th) + fh * cos(th) * sk).normalized()
+	var perp := rdir.cross(Vector3.UP).normalized()
+	var hw := float(_sample_near(d)["width"]) * 0.5
+	var med := TrackGenerator.HIGHWAY_MEDIAN
+	var x_r := hw + 0.6
+	var x_l := -(hw + med + 2.0 * hw + 0.6)
+	var rb := Basis(rdir, Vector3.UP, rdir.cross(Vector3.UP))
+	var root := RailCrossing.new()
+	root.name = "RailCrossing"
+	root.set_meta("k", int(tr["k"]))
+	root.set_meta("d", d)
+	root.add_to_group(RailCrossing.GROUP)
+	_adopt(root)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_plate := Color(0.5, 0.5, 0.47)
+	var c_rail := Color(0.32, 0.3, 0.28)
+	var c_ballast := Color(0.45, 0.42, 0.38)
+	var c_bank := Color(0.42, 0.38, 0.3)
+	var c_sleeper := Color(0.3, 0.24, 0.18)
+	var c_pole := Color(0.5, 0.52, 0.5)
+	# Płyty i szyny na jezdni (za profilem drogi z garbem) - od prawej
+	# krawędzi naszej jezdni do lewej drugiej.
+	var e := TrapPlan.XING_PLATE * 0.5 / sin(th)
+	var x0 := x_r - 0.4
+	var x1 := x_l + 0.4
+	var n := int(ceil((x0 - x1) / 1.0))
+	for i in n:
+		var xa := x0 - (x0 - x1) * float(i) / float(n)
+		var xb := x0 - (x0 - x1) * float(i + 1) / float(n)
+		var da := d + sk * xa * cot
+		var db := d + sk * xb * cot
+		_vc_quad(st, _xing_pt(inv, da - e, xa, 0.03), _xing_pt(inv, db - e, xb, 0.03),
+				_xing_pt(inv, db + e, xb, 0.03), _xing_pt(inv, da + e, xa, 0.03), Vector3.UP, c_plate)
+		for r_off in [-0.72, 0.72]:
+			var o: float = r_off / sin(th)
+			var w := 0.04 / sin(th)
+			_vc_quad(st, _xing_pt(inv, da + o - w, xa, 0.08), _xing_pt(inv, db + o - w, xb, 0.08),
+					_xing_pt(inv, db + o + w, xb, 0.08), _xing_pt(inv, da + o + w, xa, 0.08), Vector3.UP, c_rail)
+	# Poza jezdnią: szyny, podsypka, nasyp, podkłady, słupy i sieć trakcyjna.
+	var y_r := c0.y + 0.08
+	var base_y := c0.y - float(tr["hump"]) - HighwayGenerator.ROAD_Y - 1.0
+	var ground := Vector3(c0.x, 0.0, c0.z)
+	for side in [1.0, -1.0]:
+		var s0: float = (x0 + 0.4) / sin(th) if side > 0.0 else (x1 - 0.4) / sin(th)
+		var s1: float = XING_REACH * side
+		var len_s := absf(s1 - s0)
+		var sm: float = (s0 + s1) * 0.5
+		var at := ground + rdir * sm
+		for r_off in [-0.72, 0.72]:
+			_vc_box(st, Transform3D(rb, at + perp * r_off + Vector3.UP * (y_r - 0.075)), Vector3(len_s, 0.15, 0.07), c_rail)
+		_vc_box(st, Transform3D(rb, at + Vector3.UP * (y_r - 0.31)), Vector3(len_s, 0.3, 3.2), c_ballast)
+		var top := y_r - 0.46
+		if top > base_y:
+			_vc_box(st, Transform3D(rb, at + Vector3.UP * ((top + base_y) * 0.5)), Vector3(len_s, top - base_y, 7.0), c_bank)
+		var ss: float = s0
+		while absf(ss - s0) < XING_SLEEPERS:
+			_vc_box(st, Transform3D(rb, ground + rdir * ss + Vector3.UP * (y_r - 0.2)), Vector3(0.25, 0.1, 2.5), c_sleeper)
+			ss += 0.65 * side
+		var sp: float = s0 + side * 20.0
+		while absf(sp) < XING_REACH:
+			var pp := ground + rdir * sp + perp * 3.6
+			_vc_box(st, Transform3D(rb, pp + Vector3.UP * (y_r + 3.4)), Vector3(0.3, 8.0, 0.3), c_pole)
+			_vc_box(st, Transform3D(rb, pp - perp * 1.7 + Vector3.UP * (y_r + 6.9)), Vector3(0.12, 0.12, 3.6), c_pole)
+			sp += XING_POLE_STEP * side
+	_vc_box(st, Transform3D(rb, Vector3(c0.x, y_r + 6.6, c0.z)), Vector3(XING_REACH * 2.0, 0.05, 0.05), Color(0.2, 0.2, 0.2))
+	# Budka przy torze (poziomy 1-2) od strony nadjeżdżającego pociągu.
+	var from_x := -1.0 if int(tr["train_dir"]) > 0 else 1.0
+	var gate := TrapPlan.crossing_gate(tr)
+	if lvl == 1 or lvl == 2:
+		var hx: float = (hw + 8.0) if from_x > 0.0 else (x_l - 8.0)
+		var hp := _xing_pt(inv, d + sk * hx * cot - 7.0, hx, 0.0)
+		var hb := Basis.looking_at(fh, Vector3.UP)
+		_vc_box(st, Transform3D(hb, hp + Vector3.UP * 0.8), Vector3(3.0, 3.2, 3.6), Color(0.55, 0.47, 0.38))
+		_vc_box(st, Transform3D(hb, hp + Vector3.UP * 2.5), Vector3(3.5, 0.3, 4.1), Color(0.3, 0.2, 0.15))
+	# Maszty: krzyż G-3 i (poziomy 0-2) tarcza z dwoma światłami, po prawej
+	# każdego kierunku (nasz: x > 0 przed torem; z naprzeciwka: w pasie
+	# rozdziału za torem, przodem do nich).
+	var lamp_a := SurfaceTool.new()
+	lamp_a.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lamp_b := SurfaceTool.new()
+	lamp_b.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lights := bool(tr["lights"])
+	var gates := String(tr["gates"])
+	for a in [1.0, -1.0]:
+		var dd: float = d - a * gate
+		var mx: float = (hw + 2.0) if a > 0.0 else -(hw + 1.5)
+		var mp := _xing_pt(inv, dd, mx, 0.0)
+		var zm: Vector3 = -fh * a
+		var mb := Basis(Vector3.UP.cross(zm), Vector3.UP, zm)
+		_vc_box(st, Transform3D(mb, mp + Vector3.UP * 1.7), Vector3(0.12, 3.4, 0.12), c_pole)
+		for rot in [PI * 0.25, -PI * 0.25]:
+			var cb := mb * Basis(Vector3.BACK, rot)
+			_vc_box(st, Transform3D(cb, mp + mb.y * 3.0 + mb.z * 0.07), Vector3(1.3, 0.26, 0.02), Color(0.8, 0.08, 0.06))
+			_vc_box(st, Transform3D(cb, mp + mb.y * 3.0 + mb.z * 0.085), Vector3(1.2, 0.16, 0.02), Color(0.95, 0.95, 0.93))
+		if lights:
+			_vc_box(st, Transform3D(mb, mp + mb.y * 2.2 + mb.z * 0.07), Vector3(1.0, 0.42, 0.06), Color(0.04, 0.04, 0.04))
+			for lx in [-0.3, 0.3]:
+				var lst: SurfaceTool = lamp_a if lx < 0.0 else lamp_b
+				_vc_box(lst, Transform3D(mb, mp + mb.y * 2.2 + mb.x * lx + mb.z * 0.11), Vector3(0.24, 0.24, 0.03), Color.WHITE)
+			if a > 0.0:
+				root.add_bell(mp + Vector3.UP * 2.5)
+		if gates != "":
+			# Ramię od prawej krawędzi kierunku do osi drogi; pełne zapory -
+			# też od lewej (cała jezdnia).
+			var posts := [1.0] if gates == "half" else [1.0, -1.0]
+			for ps in posts:
+				var px: float = a * ps * (hw + 1.0)
+				var gp := _xing_pt(inv, dd, px, 0.0)
+				var arm_x := -rh * signf(px)
+				var hold := Node3D.new()
+				hold.transform = Transform3D(Basis(arm_x, Vector3.UP, arm_x.cross(Vector3.UP)), gp + Vector3.UP * 1.0)
+				root.add_child(hold)
+				_vc_box(st, Transform3D(Basis(), gp + Vector3.UP * 0.5), Vector3(0.3, 1.0, 0.3), Color(0.85, 0.85, 0.82))
+				var pv := Node3D.new()
+				pv.rotation.z = RailCrossing.ARM_OPEN
+				hold.add_child(pv)
+				var arm_len := hw + 1.0 - 0.3
+				var ast := SurfaceTool.new()
+				ast.begin(Mesh.PRIMITIVE_TRIANGLES)
+				var seg := 0.0
+				var white := true
+				while seg < arm_len - 0.01:
+					var sl := minf(0.6, arm_len - seg)
+					_vc_box(ast, Transform3D(Basis(), Vector3(seg + sl * 0.5, 0.0, 0.0)), Vector3(sl, 0.09, 0.09),
+							Color(0.95, 0.95, 0.93) if white else Color(0.8, 0.08, 0.06))
+					seg += sl
+					white = not white
+				_vc_box(ast, Transform3D(Basis(), Vector3(-0.45, 0.0, 0.0)), Vector3(0.5, 0.25, 0.2), Color(0.2, 0.2, 0.2))
+				ast.set_material(_vcol_mat())
+				var ami := MeshInstance3D.new()
+				ami.mesh = ast.commit()
+				ami.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				pv.add_child(ami)
+				root.arms.append([pv, arm_len, false])
+	st.set_material(_vcol_mat())
+	var mi := MeshInstance3D.new()
+	mi.name = "CrossingMesh"
+	mi.mesh = st.commit()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mi)
+	if lights:
+		for i in 2:
+			var lm := StandardMaterial3D.new()
+			lm.albedo_color = Color(0.45, 0.06, 0.04)
+			lm.cull_mode = BaseMaterial3D.CULL_DISABLED      # _vc_box bez kolejności wierzchołków
+			lm.emission_enabled = true
+			lm.emission = Color(1.0, 0.12, 0.05)
+			lm.emission_energy_multiplier = 0.0
+			var lst2: SurfaceTool = lamp_a if i == 0 else lamp_b
+			lst2.set_material(lm)
+			var lmi := MeshInstance3D.new()
+			lmi.mesh = lst2.commit()
+			lmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(lmi)
+			if i == 0:
+				root.lamp_a = lm
+			else:
+				root.lamp_b = lm
+	# Zarośla zasłaniające tor (poziom 2: do 40 m od toru, 3: do 20 m) po obu
+	# stronach drogi przed przejazdem.
+	var bush := float(tr["bush"])
+	if bush > 0.0:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = int(tr["k"]) * 7919 + 17
+		var xfs: Array[Transform3D] = []
+		for side in [1.0, -1.0]:
+			for i in 26:
+				var bx: float = (hw + 3.0 + rng.randf_range(0.0, 22.0)) if side > 0.0 else (x_l - 3.0 - rng.randf_range(0.0, 22.0))
+				var d_rail: float = d + sk * bx * cot
+				var bd := rng.randf_range(d_rail - 170.0, d_rail - bush / sin(th))
+				# Przed początkiem kawałka: prosto wstecz od przejazdu.
+				var bp := _xing_pt(inv, bd, bx, -0.6) if bd > float(_samples[0]["dist"]) + 1.0 \
+						else c0 + fh * (bd - d) + rh * bx + Vector3.DOWN * 0.6
+				var sc := rng.randf_range(0.7, 1.1)
+				xfs.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc * 1.3, sc, sc * 1.3)), bp))
+		if not _shared_mats.has("alley_tree"):
+			_shared_mats["alley_tree"] = Scenery.broadleaf()
+		_mm("CrossingBushes", _shared_mats["alley_tree"], xfs)
 
 
 ## Przejechanie pachołków / słupków: auto w d, w poprzek x (od osi naszej
