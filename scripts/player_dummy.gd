@@ -71,6 +71,7 @@ var _upper: Array[int] = []           # upper_arm.L, upper_arm.R
 var _hand: Array[int] = []            # hand.L, hand.R
 var _replay := false                  # dłonie tułowia widoczne (powtórka)
 var _arm_len: Array[float] = []       # bark - nadgarstek przy wyproście [m]
+var _rig: Array[Dictionary] = []      # arm_rig: stałe z setup, bark/biegun co krok
 ## wrist_local("L"/"R") policzone raz - stałe, a update() idzie co klatkę.
 var _wrist: Array[Vector3] = [wrist_local("L"), wrist_local("R")]
 var _thigh_r := -1
@@ -171,6 +172,11 @@ func setup(car: StuntCar, left: Node3D, right: Node3D) -> void:
 		var fa := skel.find_bone("forearm." + s)
 		var hd := skel.find_bone("hand." + s)
 		_arm_len.append(skel.get_bone_rest(fa).origin.length() + skel.get_bone_rest(hd).origin.length() if fa >= 0 and hd >= 0 else 0.6)
+		_rig.append({} if ua < 0 or fa < 0 or hd < 0 else {
+				"shoulder": Vector3.ZERO, "pole": Vector3.ZERO,
+				"upper": skel.get_bone_rest(fa).origin.length(),
+				"fore": skel.get_bone_rest(hd).origin.length(),
+				"stretch_max": ARM_STRETCH_MAX, "_ua": ua, "_par": skel.get_bone_parent(ua)})
 	_thigh_r = skel.find_bone("thigh.R")
 	_foot_r = skel.find_bone("foot.R")
 	_thigh_l = skel.find_bone("thigh.L")
@@ -213,20 +219,16 @@ static func pole_local(k: int) -> Vector3:
 ## wzdłuż przedramienia): bark, biegun, długości kości ramienia
 ## i przedramienia przy skali 1. {} bez szkieletu.
 func arm_rig(k: int) -> Dictionary:
-	if skel == null or k >= _upper.size() or _upper[k] < 0:
+	if skel == null or k >= _rig.size() or _rig[k].is_empty():
 		return {}
-	var ua := _upper[k]
-	var fa := skel.find_bone("forearm." + ("L" if k == 0 else "R"))
-	var hd := _hand[k]
-	if fa < 0 or hd < 0:
-		return {}
+	# Ten sam słownik co krok (Quest: bez alokacji i find_bone na krok).
+	var rig := _rig[k]
+	var ua: int = rig["_ua"]
 	var par := get_parent() as Node3D
 	var inv := par.global_transform.affine_inverse() if par else Transform3D()
-	var sh := skel.global_transform * skel.get_bone_global_pose(skel.get_bone_parent(ua)) * skel.get_bone_rest(ua).origin
-	return {"shoulder": inv * sh, "pole": transform * pole_local(k),
-			"upper": skel.get_bone_rest(fa).origin.length(),
-			"fore": skel.get_bone_rest(hd).origin.length(),
-			"stretch_max": ARM_STRETCH_MAX}
+	rig["shoulder"] = inv * (skel.global_transform * skel.get_bone_global_pose(rig["_par"]) * skel.get_bone_rest(ua).origin)
+	rig["pole"] = transform * pole_local(k)
+	return rig
 
 
 ## Łokieć dwóch kości jak w update (TwoBoneIK3D z biegunem, wydłużenie

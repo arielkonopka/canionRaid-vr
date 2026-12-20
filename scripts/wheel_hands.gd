@@ -58,6 +58,16 @@ const ALIGN_ITERS := 8
 ## zależy od kąta - bez filtra drobne drgania kontrolera mogłyby dawać
 ## drgania dłoni).
 const ALIGN_TAU := 0.05
+## Przedramię prawie wzdłuż stycznej (rzut na płaszczyznę obrotu krótszy
+## niż ALIGN_PROJ_MIN długości): kąt obrotu źle określony, po przejściu
+## przez to położenie przeskakuje nawet o 180°. Wtedy wygładzenie słabnie
+## proporcjonalnie (dłoń stoi), a zmiana kąta jest ograniczona do
+## ALIGN_MAX_RATE (przeskok staje się obrotem w ~0,3 s zamiast 30°
+## na klatkę). Przy obecnym manekinie (bark >= 0,44 m za wieńcem) nie
+## występuje (najwyżej ~2°/klatkę); zabezpieczenie na przyszłe zmiany
+## barku lub fotela (próba: bark <= 0,2 m za wieńcem dawał ~35°/klatkę).
+const ALIGN_PROJ_MIN := 0.35
+const ALIGN_MAX_RATE := deg_to_rad(540.0)   # [rad/s], 6°/klatkę przy 90 Hz
 ## Tylko do porównań (hands_shot -- KATALOG KĄT): stały obrót wokół rurki
 ## od chwytu "z boku" w stronę kierowcy [stopnie] zamiast wyrównania
 ## z przedramieniem. NAN = wyrównanie (gra).
@@ -133,33 +143,44 @@ func _aligned(k: int, b0: Basis, g: Vector3, ax: Vector3, delta: float) -> Basis
 	var mt := deg_to_rad(max_tilt_deg)
 	var th := 0.0
 	var be := 0.0
+	var wq := 1.0                             # pewność kąta 0..1
 	if arm.is_empty():
 		th = _angle_about(t, v0, ax)
 	else:
-		th = _tw[k] if not is_nan(_tw[k]) else _angle_about(t, v0, ax)
+		var sh: Vector3 = arm["shoulder"]
+		var pl: Vector3 = arm["pole"]
+		var la: float = arm["upper"]
+		var lb: float = arm["fore"]
+		var sm: float = arm["stretch_max"]
+		var th0 := _angle_about(t, v0, ax)
+		th = _tw[k] if not is_nan(_tw[k]) else th0
 		be = _tl[k] if not is_nan(_tw[k]) else 0.0
 		for i in range(ALIGN_ITERS):
 			var bb := _tilt_basis(t, v0, th, be) * b0
-			var w := g + bb * wrist[k]
-			var el := PlayerDummy.elbow_at(arm["shoulder"], w, arm["pole"], arm["upper"],
-					arm["fore"], arm["stretch_max"])
+			var el := PlayerDummy.elbow_at(sh, g + bb * wrist[k], pl, la, lb, sm)
 			var d := el - g
 			if d.length_squared() < 1e-8:
+				wq = 0.0
 				break
+			var dn := d.normalized()
+			wq = clampf((dn - t * dn.dot(t)).length() / ALIGN_PROJ_MIN, 0.0, 1.0)
 			var th2 := _angle_about(t, v0, d)
-			var be2 := clampf(asin(clampf(d.normalized().dot(t), -1.0, 1.0)), -mt, mt)
+			var be2 := clampf(asin(clampf(dn.dot(t), -1.0, 1.0)), -mt, mt)
 			var done := absf(wrapf(th2 - th, -PI, PI)) + absf(be2 - be) < deg_to_rad(0.05)
 			th = th2
 			be = be2
 			if done:
 				break
+		if is_nan(_tw[k]):
+			th = lerp_angle(th0, th, wq)      # złapanie przy złym kącie: jak bez manekina
 	if is_nan(_tw[k]):
 		_tw[k] = th
 		_tl[k] = be
 	else:
-		var a := 1.0 - exp(-delta / ALIGN_TAU)
-		_tw[k] += wrapf(th - _tw[k], -PI, PI) * a
-		_tl[k] += (be - _tl[k]) * a
+		var a := (1.0 - exp(-delta / ALIGN_TAU)) * wq
+		var lim := ALIGN_MAX_RATE * delta
+		_tw[k] += clampf(wrapf(th - _tw[k], -PI, PI) * a, -lim, lim)
+		_tl[k] += clampf((be - _tl[k]) * a, -lim, lim)
 	return _tilt_basis(t, v0, _tw[k], _tl[k]) * b0
 
 

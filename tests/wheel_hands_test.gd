@@ -19,13 +19,15 @@ extends SceneTree
 ##     _check_grip);
 ##   - zapis powtórki = wyświetlane pozy;
 ##   - przejście płynne (bez skoku > 20% drogi na krok);
+##   - sam WheelHands: kąt dłoni bez skoków także przy barku blisko
+##     płaszczyzny wieńca (_check_smooth);
 ##   - puszczenie -> dłoń wraca na kontroler (DummyHand w pozie spoczynkowej,
 ##     cel IK z kontrolera);
 ##   - ręka przy środku wieńca (< AirWheel.min_radius) nie łapie;
 ##   - jedna ręka na 6:00 i 12:00: dłoń przy rurce prawdziwej siatki
 ##     (concept: wieniec w kształcie litery D, promień zależny od kąta);
 ##   - auto jedzie 30 m/s: nadgarstek ramienia przy nadgarstku narysowanej
-##     dłoni (< 1 cm, w przejściu chwyt/puszczenie < 4 cm; przed poprawką
+##     dłoni (< 1 cm, w przejściu chwyt/puszczenie < 3,5 cm; przed poprawką
 ##     0,2-0,45 m - kontrolery w świecie z pozy auta z poprzedniej klatki).
 ##   godot --headless --xr-mode off -s res://tests/wheel_hands_test.gd </dev/null
 
@@ -67,6 +69,45 @@ func _initialize() -> void:
 	for k in CarStyles.STYLES:
 		if k != "sedan" and ResourceLoader.exists(str(CarStyles.STYLES[k]["model"])):
 			models.append(k)
+	_check_smooth()
+
+
+## Sam WheelHands (bez sceny): bark w różnych miejscach, także blisko
+## płaszczyzny wieńca, gdzie przedramię przechodzi przez kierunek
+## stycznej i kąt obrotu dłoni przeskakuje o ~180° (przed ograniczeniem
+## ALIGN_MAX_RATE ~35°/klatkę). Prawa ręka trzyma, kierownica 0..600°
+## przy 45°/s, 90 Hz: orientacja dłoni najwyżej 10°/klatkę, bez NaN.
+func _check_smooth() -> void:
+	var cc := Vector3(0, 0, -0.5)
+	var axz := Vector3(0, 0, 1)
+	var dt := 1.0 / 90.0
+	var worst := 0.0
+	var bad := 0
+	for back in [0.0, 0.05, 0.1, 0.2, 0.3, 0.44]:
+		for sx in [-0.3, -0.1, 0.1, 0.2, 0.4]:
+			for sy in [-0.2, 0.0, 0.25, 0.4]:
+				var h := WheelHands.new()
+				var sh: Vector3 = cc + axz * back + Vector3(sx, sy, 0)
+				h.arms = [{}, {"shoulder": sh, "pole": sh + Vector3(0.6, -0.25, 0.2),
+						"upper": 0.3, "fore": 0.27, "stretch_max": PlayerDummy.ARM_STRETCH_MAX}]
+				var ctrl: Array[Transform3D] = [Transform3D(Basis(), cc + Vector3(-0.3, 0, 0.1)),
+						Transform3D(Basis(), cc + Vector3(0.3, 0, 0.1))]
+				var prev := Basis()
+				var deg := 0.0
+				var i := 0
+				while deg < 600.0:
+					h.step(ctrl, false, true, cc, Vector3.RIGHT, Vector3.UP, deg, 0.18, 0.05, dt)
+					var bb := h.pose[1].basis.orthonormalized()
+					if is_nan(bb.x.x) or is_nan(h.pose[1].origin.x):
+						bad += 1
+					if i > 20 and h.held[1]:
+						var ga := rad_to_deg((Quaternion(prev).inverse() * Quaternion(bb)).get_angle())
+						worst = maxf(worst, minf(ga, 360.0 - ga))
+					prev = bb
+					i += 1
+					if i > 20:
+						deg += 45.0 * dt
+	_check(bad == 0 and worst < 10.0, "WheelHands bez sceny: dłoń na obracanym wieńcu najwyżej %.1f°/klatkę (bark 0-0,44 m za wieńcem), NaN: %d" % [worst, bad])
 
 
 func _check(ok: bool, what: String) -> void:
@@ -123,7 +164,9 @@ func _check_grip(k: int, m: String, where: String, strict := false) -> void:
 	# (MAX_TILT_DEG), nie da się przedłużyć dłonią bez wyjmowania wieńca
 	# z pięści - wtedy dopuszczalna reszta = nadmiar (poza chwytem 9-3).
 	var along := rad_to_deg(asin(clampf(absf(tan.dot(fore.normalized())), 0.0, 1.0)))
-	var lim := 20.0 if strict else maxf(20.0, along - WheelHands.MAX_TILT_DEG + 2.0)
+	# Górny limit 35°: przy przedramieniu całkiem wzdłuż rurki próg nie
+	# może rosnąć bez końca (dziś najgorzej sedan 60°: 28,2° przy progu 30°).
+	var lim := 20.0 if strict else minf(maxf(20.0, along - WheelHands.MAX_TILT_DEG + 2.0), 35.0)
 	_check(ang < lim, "%s %s: dłoń %s w linii przedramienia (kąt %.1f°, przedramię %.0f° od płaszczyzny chwytu, próg %.0f°)" % [m, where, s, ang, along, lim])
 	# Model łokcia WheelHands = łokieć z IK manekina.
 	var arm: Dictionary = main._hands.arms[k]
@@ -377,6 +420,9 @@ func _physics_process(_d: float) -> bool:
 			_game_step(stage_t > 2, stage_t > 2)
 			if stage_t == 38 or stage_t == 98 or stage_t == 130:
 				var where := "9-3 prosto" if stage_t == 38 else ("9-3 60°" if stage_t == 98 else "9-3 90°")
+				var want := 0.0 if stage_t == 38 else (60.0 if stage_t == 98 else 90.0)
+				var wd := 0.0 if is_nan(car.steering_wheel_deg) else car.steering_wheel_deg
+				_check(absf(wd - want) < 1.0, "%s %s: kierownica obrócona o %.0f° (%.1f°)" % [m, where, want, wd])
 				for k in range(2):
 					_check_grip(k, m, where, true)
 			if stage_t > 130:
@@ -431,9 +477,10 @@ func _physics_process(_d: float) -> bool:
 				# (cel IK jedzie ~2 cm na krok fizyki) IK bywa krok za celem.
 				_check(moving_n > 10 and moving_err_still < 0.01,
 						"%s: 30 m/s - ramię przy narysowanej dłoni (najgorzej %.3f m, %d klatek)" % [m, moving_err_still, moving_n])
-				# 4 cm: przy dłoni wyrównanej z przedramieniem nadgarstek w przejściu
-				# 0,1 s jedzie dalej niż przy chwycie "z boku" (było 3 cm).
-				_check(moving_err < 0.04, "%s: 30 m/s - w przejściu chwyt/puszczenie najwyżej %.3f m" % [m, moving_err])
+				# 3,5 cm: pomiar przy dłoni w linii przedramienia 1,8-2,9 cm
+				# (rozrzut zależy od taktowania klatek obrazu względem fizyki;
+				# 3 cm dawałoby przypadkowe błędy).
+				_check(moving_err < 0.035, "%s: 30 m/s - w przejściu chwyt/puszczenie najwyżej %.3f m" % [m, moving_err])
 				car.freeze = true
 				car.linear_velocity = Vector3.ZERO
 				mi_idx += 1
