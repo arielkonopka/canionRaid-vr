@@ -3160,8 +3160,16 @@ Na prośbę z jazdy („za mało utrudnień, nie widziałem ani mostów, ani poc
   Na Adreno plama ~0,9° (~20 px), na PC poniżej piksela. Siatki tunelu
   czyste (skan `scan_meshes.gd`), drobne drzazgi tylko na fasadach
   dwururowych w wąwozie. Eksperyment: `bench.cfg` z `ab="tunnel_lights"`
-  wgrany na gogle (gra bez świateł tunelu, jednorazowo) - czeka na
-  jazdę użytkownika. Poprawka po potwierdzeniu: plan G1 z
+  wgrany na gogle (gra bez świateł tunelu, jednorazowo) - **kostki
+  były nadal** (użytkownik 2026-12-20), więc OmniLighty tunelu nie są
+  jedyną przyczyną. Ten sam kod silnika liczy H także dla słońca
+  (`if (is_directional || attenuation > ...)`, bez warunku NdotL):
+  V+L=0, gdy patrzymy dokładnie w kierunku słońca na oświetlaną
+  powierzchnię - plama w stałym kierunku świata (słońce ~50° nad
+  horyzontem, `main.tscn` Sun), w tunelu na suficie, w kabinie na
+  podsufitce. Kandydat nr 1 teraz. Obejście: `force_lambert_over_burley`
+  (jest w silniku) + specular inny niż Schlick-GGX (toon/disabled albo
+  własne `light()` w highp w shaderach projektu). Poprawka po potwierdzeniu: plan G1 z
   `docs/PERF_PLAN.md` (tunel bez OmniLight, `shaders/tunnel.gdshader`)
   albo `render_mode diffuse_lambert, specular_disabled` w shaderach
   oświetlanych + Lambert w materiałach auta.
