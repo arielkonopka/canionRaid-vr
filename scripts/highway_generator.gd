@@ -48,6 +48,7 @@ const EASE := 60.0               # wejście / wyjście z przechyłki [m]
 ## Moduł krótszy niż to przed najbliższym znacznikiem -> prosta do znacznika.
 const MIN_MODULE := 120.0
 const SLOPE_PIECE := 40.0        # [m] kawałek odcinka z pochyleniem (etap 3d)
+const HUMP_STEP := 0.5           # [m] próbki na garbie przejazdu (pułapka 8)
 
 var plan: HighwayPlan
 ## Przekroje jezdni (etap 2 urozmaiceń): ograniczenie w strefach
@@ -161,6 +162,10 @@ func _next_mark(d: float) -> Dictionary:
 				# Wąski most: szerokość (SectionPlan.lanes_at) liniowa na skosach
 				# - odcinek kończy się na ich początku (d, end to granice mostu).
 				ms = [float(tr["d"]) - float(tr["taper"]), float(tr["end"]) + float(tr["taper"])]
+			elif tk == 8:
+				# Przejazd kolejowy: ograniczenie, obszar i garb (osobny odcinek
+				# z gęstszym próbkowaniem).
+				ms = TrapPlan.crossing_marks(tr)
 			for m in ms:
 				if m > d + 0.5 and m < float(best["dist"]):
 					best = {"dist": m, "kind": "trap"}
@@ -386,6 +391,8 @@ func _seg(out: Array, state: Dictionary, length: float, curve: float, bank: floa
 		lim = minf(lim, sections.limit_at(d + 0.25))
 	if structures and limit <= 0.0:
 		lim = minf(lim, structures.limit_at(d + 0.25))
+	if traps and limit <= 0.0:
+		lim = minf(lim, traps.limit_at(d + 0.25))
 	var pitch := 0.0
 	if structures and structures.slopes:
 		# Pochylenie z planu w środku kawałka + łagodna korekta dryfu
@@ -409,6 +416,14 @@ func _seg(out: Array, state: Dictionary, length: float, curve: float, bank: floa
 	if structures and int(structures.zone_at(d + 0.25).get("structure", 0)) == 1:
 		seg["roof"] = true
 		seg["surface"] = "dry"
+	# Garb przejazdu kolejowego (pułapka 8): odcinek między znacznikami garbu
+	# z próbkami co HUMP_STEP; StuntTrack.sample_segments podnosi próbki
+	# (stan końca odcinka bez zmian - garb kończy się na zerze).
+	if traps:
+		var hp := traps.hump_at(d + length * 0.5)
+		if not hp.is_empty():
+			seg["hump"] = hp
+			seg["step"] = HUMP_STEP
 	if not meta.is_empty():
 		seg["meta"] = meta.duplicate()
 		meta.clear()

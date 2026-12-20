@@ -32,10 +32,13 @@ func _initialize() -> void:
 	quit(0 if errors == 0 else 1)
 
 
-## Ziarno 777, odcinki 0-11: kody z Pythona (bez pogody).
+## Ziarno 777, odcinki 0-11: kody z Pythona (bez pogody). Od gęstości
+## 2026-12-19 (FIRST_CALM 1, kalendarz od km 1) urozmaicenia już od k 1.
+## Scalenie z 4b (2026-12-20): k 7 pierwszy przejazd (XING_FIRST, 1+1 od
+## km 8, bez budowli), k 8 i k 11 inne (budżet COST_TRAP, przejazd k 7).
 func _python_twin() -> void:
-	var expect := [0xA00FA840, 0x602FC8A8, 0x202FA000, 0x403FB058, 0xA01F00E0, 0xCC0FC808,
-			0xE03F60F8, 0x690F9890, 0x202F3810, 0xEC3FA0B0, 0x803F70E0, 0xA06C58D0]
+	var expect := [0xA00FA840, 0x6020C8A8, 0x206CA001, 0x403FB058, 0xA05000E0, 0xCC0AC80A,
+			0xE03F60F8, 0x69088490, 0x20203810, 0xEC71BFB1, 0x803F70E6, 0xA06C5CD0]
 	var sc := SegmentCode.new(777)
 	for k in expect.size():
 		var c := int(sc.segment(k)["code"])
@@ -77,7 +80,8 @@ func _invariants(sc: SegmentCode, n: int, label: String) -> void:
 		# zdarzeniem: koszt deszczu nie zależy od kodu; budowla bez kosztu,
 		# np. podjazd, zostaje).
 		if k > 0 and int(s["cost"]) + int(sc.segment(k - 1)["cost"]) > SegmentCode.COST_MAX \
-				and (int(SegmentCode.COST_STRUCT[int(s["structure"])]) > 0 or int(s["event"]) != 0):
+				and (int(SegmentCode.COST_STRUCT[int(s["structure"])]) > 0 or int(s["event"]) != 0
+				or SegmentCode.COST_TRAP.has(int(s["trap"]))):
 			_fail("%s: koszt %d" % [label, k])
 		if st != 0 and st != 4:
 			for j in range(maxi(0, k - SegmentCode.SAME_STRUCT_GAP + 1), k):
@@ -97,8 +101,11 @@ func _invariants(sc: SegmentCode, n: int, label: String) -> void:
 			if last_rest >= 0 and (k - last_rest < SegmentCode.GROUP_MIN or k - last_rest > SegmentCode.GROUP_MAX):
 				_fail("%s: odpoczynek po %d odcinkach (%d)" % [label, k - last_rest, k])
 			last_rest = k
-	# Python (300 km, 4 ziarna): 176-189 różnych układów.
-	if distinct.size() < 120:
+	# Python (300 km, ziarna 777/1203/42/5/1/9/32/100): 120-132 różnych układów
+	# po scaleniu z 4b 2026-12-20 (gęstość 128-142, przed nią 176-189) -
+	# przejazd ma zawsze ten sam układ (bez budowli, 1+1); z pogodą o kilka
+	# mniej (ziarna 1 i 9: 119), stąd próg 110 (był 120).
+	if distinct.size() < 110:
 		_fail("%s: mało różnych układów: %d" % [label, distinct.size()])
 	print("  %s: różnych układów %d na %d odcinków" % [label, distinct.size(), n])
 

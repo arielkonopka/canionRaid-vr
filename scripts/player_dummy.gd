@@ -104,6 +104,15 @@ var _brake_side := 0.0
 ## Powtórka wypadku: kontrolery z zapisu (w układzie auta), a nie z rąk
 ## gracza - ten stoi wtedy obok jako obserwator.
 var replay_hands: Array[Transform3D] = []
+## Jazda: wyświetlane pozy dłoni (pozy kontrolera, w układzie auta) - te
+## same, pod którymi xr_main rysuje DummyHand (dłoń na wieńcu przy
+## kierownicy w powietrzu, WheelHands). Cel IK z nich, nie z kontrolera,
+## i w układzie auta: kontrolery w świecie są z pozy auta z ostatniej
+## klatki obrazu (origin w _process, interpolowany), a manekin z kroku
+## fizyki - przy 108 km/h ręka mijała dłoń o ~0,2-0,4 m (zgłoszenie
+## z gogli 2026-12-19 "ręce się gubią ... czasem zupełnie znikają").
+## [] = z węzłów kontrolerów w świecie (testy, tryby bez auta).
+var hand_poses: Array[Transform3D] = []
 
 
 static func available() -> bool:
@@ -207,12 +216,15 @@ func update(throttle: float, brake: float, delta: float, clutch := 0.0) -> void:
 	if car:
 		position = car.seat.position - EYE      # model auta mógł zmienić fotel
 	for k in range(2):
-		var c := _ctrl[k]
-		if c == null:
-			continue
-		var cxf := c.global_transform
+		var cxf: Transform3D
 		if replay_hands.size() == 2 and car:
 			cxf = car.global_transform * replay_hands[k]
+		elif hand_poses.size() == 2 and car:
+			cxf = car.global_transform * hand_poses[k]
+		elif _ctrl[k] != null:
+			cxf = _ctrl[k].global_transform
+		else:
+			continue
 		# Cel IK: nadgarstek siatki dłoni kontrolera (za kłykciami, od kierowcy).
 		var wrist := cxf * _wrist[k]
 		_targets[k].global_position = wrist

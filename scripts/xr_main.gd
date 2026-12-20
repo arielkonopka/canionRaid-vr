@@ -228,6 +228,7 @@ func _ready() -> void:
 		if PlayerDummy.available():
 			_player_dummy = PlayerDummy.new()
 			_player_dummy.setup(car, left_hand, right_hand)
+			_player_dummy.hand_poses.resize(2)
 	if _xr_ready:
 		right_hand.button_pressed.connect(_on_xr_button.bind(true))
 		left_hand.button_pressed.connect(_on_xr_button.bind(false))
@@ -273,6 +274,10 @@ func _ready() -> void:
 			for n in [car, origin]:
 				n.add_to_group(WorldOrigin.GROUP)
 			car.tank_kwh = StuntCar.TANK_KWH_DEFAULT * 4.0
+			# Dźwięk pachołków: próbki wypalane tu, przy wczytaniu sceny
+			# (~40 ms na PC, na Queście kilka razy dłużej), a nie w jeździe.
+			cone_audio = ConeAudio.new()
+			add_child(cone_audio)
 		_demo_track.queue_free()
 		add_child(et)
 		track = et
@@ -557,34 +562,126 @@ func _update_haptics(delta: float) -> void:
 
 
 
+var _dummy_hands: Array[Node3D] = [null, null]
+var _dummy_hand_xf: Array[Transform3D] = [PlayerDummy.dummy_hand_transform("L"),
+		PlayerDummy.dummy_hand_transform("R")]
+var _dummy_on_ctrl: Array[bool] = [true, true]   # DummyHand w pozie spoczynkowej pod kontrolerem
+
+
 func _attach_dummy_hands() -> void:
-	for pair in [[left_hand, "L"], [right_hand, "R"]]:
-		var path := "res://models/dummy/dummy_hand_%s.obj" % pair[1]
+	for k in range(2):
+		var side := "L" if k == 0 else "R"
+		var path := "res://models/dummy/dummy_hand_%s.obj" % side
 		if not ResourceLoader.exists(path):
 			continue
 		var mi := MeshInstance3D.new()
 		mi.name = "DummyHand"
 		mi.mesh = load(path)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.transform = PlayerDummy.dummy_hand_transform(pair[1])
-		(pair[0] as Node3D).add_child(mi)
+		mi.transform = _dummy_hand_xf[k]
+		(left_hand if k == 0 else right_hand).add_child(mi)
+		_dummy_hands[k] = mi
+
+
+## Pozy kontrolerów w układzie auta, raz na krok fizyki (przed sterowaniem
+## i manekinem). W jeździe origin stoi sztywno na fotelu (_follow_car:
+## origin = auto interpolowane * seat), więc poza w aucie to seat * poza
+## względem origin - bez pozy auta. global_transform kontrolera w kroku
+## fizyki jest z pozy auta z ostatniej klatki obrazu, a auto już dalej:
+## ręce manekina mijały dłonie o v * (1/120 + 1/72) s (0,2-0,4 m przy
+## 108 km/h, tests/wheel_hands_test.gd) - "ręce się gubią ... znikają".
+var _ctrl_car: Array[Transform3D] = [Transform3D(), Transform3D()]
+func _track_controllers() -> void:
+	_ctrl_car[0] = _controller_in_car(left_hand)
+	_ctrl_car[1] = _controller_in_car(right_hand)
+
+
+func _controller_in_car(c: Node3D) -> Transform3D:
+	if _mode == Mode.DRIVE and race_state != Race.EXPLODING and race_state != Race.REPLAY \
+			and (_xr_ready or _cockpit_on_pc):
+		return car.seat.transform * c.transform
+	return car.global_transform.affine_inverse() * c.global_transform
+
+
+## Dłonie manekina przy kierownicy w powietrzu (WheelHands): ręka z gripem
+## rysowana na wieńcu, puszczona - na kontrolerze. Cel IK ramion z tych
+## samych póz (PlayerDummy.hand_poses) i te same pozy w zapisie powtórki.
+var _hands := WheelHands.new()
+func _hands_step(delta: float) -> void:
+	_hands.step(_ctrl_car, _grip_in[0] and _air_tick, _grip_in[1] and _air_tick,
+			_rim_c, _rim_r, _rim_u, car.steering_wheel_deg, _rim_radius,
+			_air.min_radius, delta, _air_tick)
+	if _player_dummy and _player_dummy.hand_poses.size() == 2:
+		_player_dummy.hand_poses[0] = _hands.pose[0]
+		_player_dummy.hand_poses[1] = _hands.pose[1]
+
+
+## Siatki dłoni co klatkę obrazu (po _follow_car): na wieńcu w pozie
+## z interpolowanego auta - tak jak rysuje się manekin i kierownica.
+## Dłoń na kontrolerze zostaje zwykłym dzieckiem kontrolera.
+func _hands_render() -> void:
+	var replay := race_state == Race.REPLAY      # dłonie przy obserwatorze
+	var car_xf := Transform3D()
+	var have_xf := false
+	for k in range(2):
+		var mi := _dummy_hands[k]
+		if mi == null:
+			continue
+		if replay or _hands.on_controller(k):
+			if not _dummy_on_ctrl[k]:
+				mi.transform = _dummy_hand_xf[k]
+				_dummy_on_ctrl[k] = true
+			continue
+		if not have_xf:
+			car_xf = car.get_global_transform_interpolated()
+			have_xf = true
+		_dummy_on_ctrl[k] = false
+		var c: Node3D = left_hand if k == 0 else right_hand
+		mi.global_transform = car_xf * _hands.pose_for(k, _controller_in_car(c)) * _dummy_hand_xf[k]
 
 
 ## Kierownica w powietrzu (użytkownik 2026-11-12: "dłonie w powietrzu, jako
 ## alternatywne sterowanie"): AirWheel z pozycji kontrolerów i gripów,
 ## wieniec w kokpicie obraca się 1:1.
 var _air := AirWheel.new()
+var _grip_in: Array[bool] = [false, false]   # gripy (> 0,5) z tego kroku
+var _air_in := [[Vector3.ZERO, false], [Vector3.ZERO, false]]
+## Wieniec w układzie auta (z tego kroku, gdy _air_tick).
+var _air_tick := false
+var _rim_c := Vector3.ZERO
+var _rim_r := Vector3.RIGHT
+var _rim_u := Vector3.UP
+var _rim_radius := StuntCar.SEDAN_RIM_R
 func _air_wheel_steer(gs: Node) -> float:
+	_grip_in[0] = left_hand.get_float("grip") > 0.5
+	_grip_in[1] = right_hand.get_float("grip") > 0.5
+	return _air_wheel_from(float(gs.wheel_range), get_physics_process_delta_time())
+
+
+## Rdzeń kierownicy w powietrzu: gripy z _grip_in, kontrolery z _ctrl_car.
+## Wszystko w układzie auta (AirWheel nie zależy od układu) - w świecie
+## pozycje kontrolerów były z pozy auta z poprzedniej klatki obrazu, co
+## przy jednej ręce (kąt wokół środka wieńca) dawało w jeździe fałszywe
+## przyrosty kąta.
+func _air_wheel_from(half_range: float, delta: float) -> float:
 	var fr: Array = car.steering_frame()
 	if fr.is_empty():
 		# Auto bez kierownicy w kokpicie (nie powinno się zdarzyć) - drążek
 		# zamiast cichego "nie skręca" (przegląd PR #73).
 		car.steering_wheel_deg = NAN
 		return _stick_curve(right_hand.get_vector2("primary").x)
-	_air.half_range = float(gs.wheel_range)
-	var hands := [[left_hand.global_position, left_hand.get_float("grip") > 0.5],
-			[right_hand.global_position, right_hand.get_float("grip") > 0.5]]
-	var s := _air.update(hands, fr[0], fr[1], fr[2], get_physics_process_delta_time())
+	var inv := car.global_transform.affine_inverse()
+	_rim_c = inv * (fr[0] as Vector3)
+	_rim_r = inv.basis * (fr[1] as Vector3)
+	_rim_u = inv.basis * (fr[2] as Vector3)
+	_rim_radius = car.steering_rim_radius()
+	_hands.radii = car.steering_rim_radii()     # ta sama tablica, bez kopii
+	_air_tick = true
+	_air.half_range = half_range
+	for k in range(2):
+		_air_in[k][0] = _ctrl_car[k].origin
+		_air_in[k][1] = _grip_in[k]
+	var s := _air.update(_air_in, _rim_c, _rim_r, _rim_u, delta)
 	car.steering_wheel_deg = _air.angle
 	return s
 
@@ -732,6 +829,8 @@ func _physics_process(delta: float) -> void:
 	# na prostej, 2026-11-11 - hipoteza chmury).
 	if _endless:
 		_keep_track_ahead(delta)
+	_air_tick = false
+	_track_controllers()
 	if _mode == Mode.DRIVE and not Bench.active():
 		_read_drive_input()
 	else:
@@ -742,6 +841,7 @@ func _physics_process(delta: float) -> void:
 	_grace_t = maxf(_grace_t - delta, 0.0)
 	if _xr_ready:
 		_update_haptics(delta)
+	_hands_step(delta)
 	if _player_dummy:
 		_player_dummy.update(car.throttle, car.brake, delta, car.clutch_pedal())
 	_watch_incident(delta)
@@ -1031,6 +1131,8 @@ func _check_origin_shift() -> void:
 	_rec.shift(s)
 	if _traffic_audio:
 		_traffic_audio.shift(s)
+	if cone_audio:
+		cone_audio.shift(s)
 	if _rain:
 		_rain.restart()
 	print("ŚWIAT: przesunięty o %s (razem %d, offset %.0f, %.0f m)" % [str(s), _origin.shifts, _origin.offset_x, _origin.offset_z])
@@ -1576,10 +1678,16 @@ func _spawn_extremist() -> void:
 ## inbox urozmaicenia-plan-i-kod-odcinka). Kod ukryty przed graczem - log.
 var segments: SegmentEvents
 func _update_segments(delta: float) -> void:
-	if not (_endless and track.autostrada) or race_state != Race.RACING:
+	if not (_endless and track.autostrada):
+		return
+	if race_state != Race.RACING:
+		# Powtórka kraksy, odradzanie: pociąg jedzie dalej (RailTrain), więc
+		# światła, zapory i fazy przejazdu też - bez wypuszczania i zgrywania.
+		_update_crossings(delta, false)
 		return
 	_works_traffic()
 	_update_trains()
+	_update_crossings(delta)
 	if segments == null:
 		segments = SegmentEvents.new(track.segcode, self, track.plan_seed)
 	var t0 := Time.get_ticks_usec()
@@ -1588,11 +1696,20 @@ func _update_segments(delta: float) -> void:
 
 
 ## Przejechanie pachołków i słupków przekroju (etap 2): tylko w strefie,
-## auto gracza (boty omijają je pasami). Stuknięcie w głośniku auta.
+## auto gracza (boty omijają je pasami). Stuknięcie w głośniku auta
+## i dźwięk uderzenia w miejscu pachołka (ConeAudio, też od botów).
 var cones_hit := 0
 var x_cones_hit := 0                  # pachołki przewrócone przez ekstremistę (test)
+var cone_audio: ConeAudio
+var _knock_out: Array = []
 func _knock_cones() -> void:
-	if not (_endless and track.autostrada and track.sections) or race_state != Race.RACING:
+	if not (_endless and track.autostrada and track.sections):
+		return
+	if cone_audio == null:
+		# Zwykle już z _ready (autostrada); tu tylko na wszelki wypadek.
+		cone_audio = ConeAudio.new()
+		add_child(cone_audio)
+	if race_state != Race.RACING:
 		return
 	var d := _last_safe_dist
 	# Gracz tylko w strefie (transform_at_distance + knock_items co krok).
@@ -1600,9 +1717,11 @@ func _knock_cones() -> void:
 		var xf: Transform3D = track.transform_at_distance(d)
 		var x := (car.global_position - xf.origin).dot(xf.basis.x)
 		var side := signf(car.linear_velocity.dot(xf.basis.x))
-		var n: int = track.knock_items(d, x, 0.95, absf(car.speed), side)
+		_knock_out.clear()
+		var n: int = track.knock_items(d, x, 0.95, absf(car.speed), side, _knock_out)
 		if n > 0:
 			cones_hit += n
+			cone_audio.play_hits(_knock_out, absf(car.speed))
 			if car.get_node_or_null("Audio"):
 				car.get_node("Audio").thud(0.15)
 	# Ekstremista i boty w szale jadą po swojemu, także zamkniętym pasem
@@ -1615,7 +1734,10 @@ func _knock_cones() -> void:
 		if track.sections.zone_at(bd.dist).is_empty():
 			continue
 		var bxf: Transform3D = track.transform_at_distance(bd.dist)
-		var nk: int = track.knock_items(bd.dist, (b.global_position - bxf.origin).dot(bxf.basis.x), 0.95, absf(b.speed), 0.0)
+		_knock_out.clear()
+		var nk: int = track.knock_items(bd.dist, (b.global_position - bxf.origin).dot(bxf.basis.x), 0.95, absf(b.speed), 0.0, _knock_out)
+		if nk > 0:
+			cone_audio.play_hits(_knock_out, absf(b.speed))
 		if bd.persona == "extremist":
 			x_cones_hit += nk
 
@@ -1717,10 +1839,17 @@ func _update_trains() -> void:
 ## prędkości składu w jednej klatce).
 var _trains: Array[RailTrain] = []
 func _sync_trains(p: float, delta: float) -> void:
-	for tn in _trains.duplicate():
-		if not is_instance_valid(tn):
-			_trains.erase(tn)
+	# Od końca po indeksie: erase() typowanej tablicy odrzuca zwolniony
+	# obiekt ("Attempted to erase an invalid ... TypedArray"), wpis zostawał
+	# i błąd leciał w każdym kroku fizyki.
+	var i := _trains.size()
+	while i > 0:
+		i -= 1
+		var o: Variant = _trains[i]
+		if not is_instance_valid(o):
+			_trains.remove_at(i)
 			continue
+		var tn: RailTrain = o
 		var goal: float = tn.v_nom
 		if tn.front_left > 0.0:
 			var t := maxf(float(tn.get_meta("vd", p)) - 250.0 - p, 0.0) / maxf(car.speed, 10.0)
@@ -1729,6 +1858,212 @@ func _sync_trains(p: float, delta: float) -> void:
 			if t >= 0.5:
 				goal = clampf(tn.front_left / t, tn.v_nom * 0.15, tn.v_nom * 1.6)
 		tn.speed = move_toward(tn.speed, goal, (1.0 if goal > tn.speed else 1.2) * delta)
+
+
+## Przejazd kolejowy (pułapka 8, etap 4b; decyzje inbox 2026-12-18-etap4bc):
+## pociąg jest w TrapPlan.TRAIN_P % przejazdów (z kodu odcinka) i zgrywa się
+## z graczem jak na wiadukcie - na poziomach 0-2 światła zapalają się, gdy
+## gracz ma do toru ~XING_ARRIVE s, czoło pociągu jest na drodze `warn` s
+## później; na poziomie 3 (bez świateł) czoło wjeżdża na drogę XING_LEAD_3 s przed
+## graczem jadącym bez zmiany prędkości - przed tym ostrzega tylko gwizd
+## (whistle s wcześniej) i znak A-10 60 m przed torem. Pociąg ma kolizję przy
+## przejeździe (RailTrain.add_collision). Zapory opadają XING_GATES_AFTER s
+## po włączeniu świateł; światła gasną XING_OPEN_AFTER s po przejechaniu
+## składu. Boty i auta z naprzeciwka stają w kolejce (crossing_slot).
+const XING_SPAWN := 950.0             # [m] czoło najdalej tyle po torze od drogi
+const XING_ARRIVE := 3.0              # [s] gracz od toru, gdy zapalają się światła
+const XING_GATES_AFTER := 3.0
+const XING_OPEN_AFTER := 2.0
+const XING_QUEUE_GAP := 8.5           # [m] miejsca w kolejce
+## Poziom 3: czoło na drodze tyle s przed graczem jadącym bez zmiany prędkości
+## (skład ~2-4 s na drodze - gracz trafia w jego bok, jeśli nie zahamuje).
+const XING_LEAD_3 := 0.5
+const XING_SCAN_STEP := 50.0
+var _xings := {}                      # k -> stan przejazdu
+var _xing_scan_p := -INF              # [m] gracz przy ostatnim szukaniu przejazdów
+var xing_trains := 0                  # (test) wypuszczone pociągi
+var xing_arms_hit := 0                # (test) złamane ramiona zapór
+
+
+## sync = false (poza wyścigiem): bez wypuszczania i zgrywania pociągu,
+## tylko światła, zapory i fazy.
+func _update_crossings(delta: float, sync := true) -> void:
+	var tp = track.get("traps")
+	if tp == null or not is_instance_valid(car):
+		return
+	var p := _last_safe_dist
+	# Szukanie co XING_SCAN_STEP m (traps() buduje tablicę) - przejazd
+	# wchodzi do _xings ~1,4 km przed torem, wypuszczenie pociągu najdalej
+	# XING_SPAWN / v_pociągu (~30-45 s) przed nim.
+	if absf(p - _xing_scan_p) >= XING_SCAN_STEP:
+		_xing_scan_p = p
+		for tr in (tp as TrapPlan).traps(p, p + 1500.0):
+			if int(tr["trap"]) == 8 and not _xings.has(int(tr["k"])) and float(tr["d"]) > p + 50.0:
+				_xings[int(tr["k"])] = {"tr": tr, "train": null, "phase": "wait", "lights": false,
+					"gates": false, "t_on": 0.0, "t_off": 0.0, "closed": false, "locked": false,
+						"node": null, "find_t": 0.0, "slots": {}, "slots_onc": {}}
+	if _xings.is_empty():
+		return
+	for k in _xings.keys():
+		var x: Dictionary = _xings[k]
+		var tr: Dictionary = x["tr"]
+		var d := float(tr["d"])
+		var tn: RailTrain = x["train"] if is_instance_valid(x["train"]) else null
+		if p > d + 800.0 and tn == null:
+			_xings.erase(k)
+			continue
+		var node: RailCrossing = x["node"] if is_instance_valid(x["node"]) else null
+		if node == null:
+			x["find_t"] = float(x["find_t"]) - delta
+			if float(x["find_t"]) <= 0.0:
+				x["find_t"] = 0.5
+				for nd in get_tree().get_nodes_in_group(RailCrossing.GROUP):
+					if int(nd.get_meta("k", -1)) == int(k):
+						node = nd
+				x["node"] = node
+		var lvl := int(tr["level"])
+		var vt: float = (80.0 if bool(tr["freight"]) else 120.0) / 3.6
+		var te := (d - p) / maxf(car.speed, 8.0)
+		match String(x["phase"]):
+			"wait":
+				if not sync:
+					pass
+				elif not bool(tr["train"]):
+					x["phase"] = "none"
+				else:
+					var tt := _xing_target(tr, te)
+					if d - p < 40.0 or tt * vt < 150.0:
+						x["phase"] = "missed"         # gracz już przy torze - bez pociągu w zasięgu wzroku
+						print("PRZEJAZD: k %d bez pociągu (za blisko: %.0f m, %.1f s)" % [int(k), d - p, tt])
+					elif tt * vt <= XING_SPAWN:
+						tn = _spawn_xing_train(tr, vt, tt)
+						x["train"] = tn
+						x["phase"] = "run"
+			"run":
+				if tn == null:
+					x["phase"] = "gone"
+				else:
+					var eta := tn.front_left / maxf(tn.speed, 1.0)
+					if sync and not bool(x["locked"]):
+						var tt := _xing_target(tr, te)
+						var goal := tn.v_nom
+						if tt >= 0.5:
+							goal = clampf(tn.front_left / tt, tn.v_nom * 0.15, tn.v_nom * 1.6)
+						tn.speed = move_toward(tn.speed, goal, (1.0 if goal > tn.speed else 1.2) * delta)
+						if lvl == 3 and tn.front_left < 150.0:
+							x["locked"] = true
+					if not tn.whistled and tn.front_left > 0.0 and eta <= float(tr["whistle"]):
+						tn.whistle()
+						print("PRZEJAZD: k %d gwizd, pociąg %.0f m od drogi, gracz %.0f m" % [int(k), tn.front_left, d - p])
+					if bool(tr["lights"]) and not bool(x["lights"]) and tn.front_left > 0.0 and eta <= float(tr["warn"]):
+						x["lights"] = true
+						x["locked"] = true
+						x["t_on"] = 0.0
+						print("PRZEJAZD: k %d światła, pociąg za %.1f s, gracz %.0f m (%.1f s)" % [int(k), eta, d - p, te])
+					if bool(x["lights"]):
+						x["t_on"] = float(x["t_on"]) + delta
+						x["gates"] = String(tr["gates"]) != "" and float(x["t_on"]) >= XING_GATES_AFTER
+					x["closed"] = bool(x["lights"]) or (lvl == 3 and tn.front_left > -tn.length - 40.0 and eta <= float(tr["whistle"]))
+					if tn.front_left < -tn.length - 40.0:
+						x["t_off"] = float(x["t_off"]) + delta
+						if float(x["t_off"]) >= XING_OPEN_AFTER:
+							x["phase"] = "gone"
+							print("PRZEJAZD: k %d przejechał, otwarte" % int(k))
+		if String(x["phase"]) != "run":
+			x["lights"] = false
+			x["gates"] = false
+			x["closed"] = false
+		# Zamknięte, dopóki ramiona się nie podniosą (boty i auta z naprzeciwka).
+		if node and node.arm_f > 0.05:
+			x["closed"] = true
+		if not bool(x["closed"]):
+			(x["slots"] as Dictionary).clear()
+			(x["slots_onc"] as Dictionary).clear()
+		if node:
+			node.set_state(bool(x["lights"]), bool(x["gates"]))
+			if node.arm_f > 0.5 and absf(p - d) < 20.0:
+				var nh := node.check_hit(car.global_position)
+				if nh > 0:
+					xing_arms_hit += nh
+					print("PRZEJAZD: k %d złamane ramię zapory (%d)" % [int(k), nh])
+					if car.get_node_or_null("Audio"):
+						car.get_node("Audio").thud(0.35)
+
+
+## Czas [s], w którym czoło pociągu ma być na drodze, przy czasie dojazdu
+## gracza te [s].
+func _xing_target(tr: Dictionary, te: float) -> float:
+	if int(tr["level"]) == 3:
+		return te - XING_LEAD_3
+	return te + float(tr["warn"]) - XING_ARRIVE
+
+
+func _spawn_xing_train(tr: Dictionary, vt: float, tt: float) -> RailTrain:
+	var d := float(tr["d"])
+	var xf: Transform3D = track.transform_at_distance(d)
+	var fh := (-xf.basis.z * Vector3(1, 0, 1)).normalized()
+	var rh := fh.cross(Vector3.UP).normalized()
+	var th := deg_to_rad(float(tr["angle"]))
+	var rdir := (rh * sin(th) + fh * cos(th) * float(tr["skew"])).normalized()
+	var dir := float(tr["train_dir"])
+	var freight := bool(tr["freight"])
+	# Z hasha pułapki (nie z _bot_rng - nie przesuwa losowań botów).
+	var hv := hash([int(tr["k"]), float(tr["d"])]) & 0x7FFFFFFF
+	var n: int = (8 + hv % 6) if freight else (3 + hv % 3)
+	var tn := RailTrain.new()
+	tn.speed = vt
+	tn.v_nom = vt
+	tn.front_left = vt * tt
+	tn.build(n, freight, dir)
+	tn.run = tn.front_left + tn.length + 1000.0
+	add_child(tn)
+	tn.add_to_group(WorldOrigin.GROUP)
+	tn.global_transform = Transform3D(Basis(rdir, Vector3.UP, rdir.cross(Vector3.UP)),
+			xf.origin + Vector3.UP * 0.08 - rdir * (dir * (tn.front_left + 8.5)))
+	tn.add_collision()
+	tn.add_sound()
+	xing_trains += 1
+	print("POCIĄG: przejazd k %d (%.0f m), %s, %d wagonów, na drodze za %.1f s, gracz %.0f m" % [int(tr["k"]), d,
+			"towarowy" if freight else "osobowy", n, tt, d - _last_safe_dist])
+	return tn
+
+
+## Postój przed zamkniętym przejazdem (boty, auta z naprzeciwka - onc,
+## malejące d): miejsce w kolejce (linia zatrzymania, kolejni co
+## XING_QUEUE_GAP m) albo INF (otwarte, daleko albo za blisko, żeby stanąć
+## przy 4 m/s² - wtedy przejeżdża). id - auto; kolejność wg odległości
+## od linii przy zapisie (nowi z daleka są zawsze dalej).
+func crossing_slot(id: int, dist: float, v: float, onc := false) -> float:
+	if _xings.is_empty():
+		return INF
+	for x in _xings.values():
+		if not bool(x["closed"]):
+			continue
+		var line := float(x["tr"]["d"]) + (1.0 if onc else -1.0) * TrapPlan.crossing_gate(x["tr"])
+		var ahead := (dist - line) if onc else (line - dist)
+		if ahead < -1.0 or ahead > 600.0:
+			continue
+		var slots: Dictionary = x["slots_onc" if onc else "slots"]
+		if not slots.has(id):
+			slots[id] = -1.0 if ahead < v * v / 8.0 + 2.0 else ahead
+		var mine := float(slots[id])
+		if mine < 0.0:
+			return INF
+		var rank := 0
+		for o in slots.values():
+			if float(o) >= 0.0 and float(o) < mine:
+				rank += 1
+		# Gracz przed autem w kolejce (bot na szynie go nie widzi - _lead_gap
+		# działa tylko dla botów z fizyką).
+		if not onc and _last_safe_dist > dist and _last_safe_dist <= line + 1.0:
+			rank += 1
+		return line + (1.0 if onc else -1.0) * XING_QUEUE_GAP * float(rank)
+	return INF
+
+
+## Stan przejazdu k (testy): faza, światła, zapory, pociąg.
+func xing_state(k: int) -> Dictionary:
+	return _xings.get(k, {})
 
 
 func _traffic_ensure() -> void:
@@ -2602,6 +2937,7 @@ func _process(delta: float) -> void:
 		_follow_car(delta)
 	else:
 		_fly(delta)
+	_hands_render()
 	var th := Time.get_ticks_usec()
 	if _track_hud and race_state != Race.REPLAY:
 		_track_hud.refresh(delta, car.get_global_transform_interpolated(),
@@ -3191,9 +3527,10 @@ func _record_replay() -> void:
 	f[ReplayRecorder.I_WHEEL_DEG] = car.steering_wheel_deg
 	f[ReplayRecorder.I_THROTTLE] = car.throttle
 	f[ReplayRecorder.I_BRAKE] = car.brake
-	var inv := xf.affine_inverse()
-	_put_xf(f, ReplayRecorder.I_CTRL_L, inv * left_hand.global_transform)
-	_put_xf(f, ReplayRecorder.I_CTRL_R, inv * right_hand.global_transform)
+	# Wyświetlane pozy dłoni (na wieńcu przy kierownicy w powietrzu), już
+	# w układzie auta - powtórka pokazuje to, co widział gracz.
+	_put_xf(f, ReplayRecorder.I_CTRL_L, _hands.pose[0])
+	_put_xf(f, ReplayRecorder.I_CTRL_R, _hands.pose[1])
 	f[ReplayRecorder.I_RPM] = car.engine_rpm
 	f[ReplayRecorder.I_GAS] = car.throttle
 	f[ReplayRecorder.I_HIT] = _rec_hit
@@ -3328,7 +3665,10 @@ func _apply_replay_frame(rec_dt := 0.0) -> void:
 	car.brake = fr[ReplayRecorder.I_BRAKE]
 	car.engine_rpm = fr[ReplayRecorder.I_RPM]
 	if _player_dummy:
-		_player_dummy.replay_hands = [_get_xf(fr, ReplayRecorder.I_CTRL_L), _get_xf(fr, ReplayRecorder.I_CTRL_R)]
+		if _player_dummy.replay_hands.size() != 2:
+			_player_dummy.replay_hands.resize(2)
+		_player_dummy.replay_hands[0] = _get_xf(fr, ReplayRecorder.I_CTRL_L)
+		_player_dummy.replay_hands[1] = _get_xf(fr, ReplayRecorder.I_CTRL_R)
 		_player_dummy.update(car.throttle, car.brake, get_physics_process_delta_time())
 	var others := _rec.others_at(_rp_t)
 	# Auto nieobecne w tej chwili zapisu (dalej niż 120 m, w puli) - ukryte.
@@ -3563,6 +3903,7 @@ func _respawn() -> void:
 		_last_safe_dist = d
 		track.update_progress(d)
 	_air.reset()
+	_hands.reset()
 	_air_reverse = false
 	car.place(xf)
 	_fallen_time = 0.0
@@ -3876,6 +4217,20 @@ func _update_oncoming(delta: float) -> void:
 			continue
 		if o.osk != "":
 			continue                           # scenka: _update_skirmish
+		# Przejazd kolejowy zamknięty (pułapka 8): kolejka przed zaporą po
+		# ich stronie toru, potem rozpędzanie do zapamiętanej prędkości.
+		if not _xings.is_empty() and not o.wrong_way:
+			var xs := crossing_slot(o.get_instance_id(), o.dist, o.v, true)
+			if xs < INF:
+				if o.v_hold < 0.0:
+					o.v_hold = o.v
+				o.v = minf(o.v_hold, sqrt(2.0 * BotDriver.XING_DECEL * maxf(o.dist - xs, 0.0)))
+				if o.dist - o.v * delta < xs:
+					o.v = 0.0
+			elif o.v_hold >= 0.0:
+				o.v = move_toward(o.v, o.v_hold, 2.5 * delta)
+				if o.v >= o.v_hold - 0.01:
+					o.v_hold = -1.0
 		o.dist = o.dist - o.v * delta
 		var d2: float = o.dist
 		# Za graczem jedzie do TrafficZone.BEHIND (300 m, było 150) i znika

@@ -461,6 +461,169 @@ func steering_frame() -> Array:
 	var col := _steering_wheel.get_parent() as Node3D
 	var b := col.global_basis
 	return [_steering_wheel.global_position, b.x.normalized(), -b.z.normalized()]
+
+
+## Promień osi rurki wieńca sedana [m] (_build_steering_wheel; tego
+## wieńca używa też gracz w modelach z epoki - kokpit sedana przesunięty
+## do fotela).
+const SEDAN_RIM_R := 0.188
+var _rim_r_node: Node3D               # concept: wieniec, dla którego policzono
+var _rim_r := 0.0
+
+
+## Promień osi rurki wieńca [m] tej kierownicy, którą widać w kokpicie
+## (dłonie manekina na wieńcu przy kierownicy w powietrzu). Concept car:
+## z siatki modelu, liczony raz na wieniec (mediana po kątach).
+func steering_rim_radius() -> float:
+	if _concept_rim_ready():
+		return _rim_r
+	return SEDAN_RIM_R
+
+
+## Promień osi rurki zależny od kąta: RIM_SECTORS wartości dla wycinków
+## kąta w układzie wieńca BEZ obrotu kierownicy (ten sam kąt co
+## WheelHands: od "w prawo" z steering_frame, przeciwnie do zegara
+## z widoku kierowcy, wycinek k zaczyna się od -PI + k*TAU/N). Pusta
+## tablica = wieniec okrągły (sedan, modele z epoki). Concept: wieniec
+## w kształcie litery D - na dole oś rurki ok. 0,12 m, u góry 0,135 m,
+## po bokach 0,145 m (przegląd: jedna mediana zostawiała dłoń 1-2,5 cm
+## od rurki na 6:00 i 12:00).
+const RIM_SECTORS := 36
+func steering_rim_radii() -> PackedFloat32Array:
+	if _concept_rim_ready():
+		return _rim_rs
+	return PackedFloat32Array()
+
+
+var _rim_rs := PackedFloat32Array()
+func _concept_rim_ready() -> bool:
+	if not (_concept_steer and _concept_rim and _concept_rim.is_visible_in_tree()):
+		return false
+	if _rim_r_node == _concept_rim:
+		return true
+	_rim_r_node = _concept_rim
+	_rim_r = SEDAN_RIM_R
+	_rim_rs = PackedFloat32Array()
+	var mi := _concept_rim as MeshInstance3D
+	if mi == null or mi.mesh == null:
+		return true
+	# Pomiar przy kierownicy prosto: tablica jest w układzie wieńca bez
+	# obrotu, a liczona bywa w trakcie skrętu.
+	var keep := _concept_steer.basis
+	_concept_steer.basis = Basis()
+	var fr := steering_frame()
+	if fr.size() == 3:
+		var pts := PackedVector3Array()
+		var dense := PackedVector3Array()
+		for si in range(mi.mesh.get_surface_count()):
+			var arr := mi.mesh.surface_get_arrays(si)
+			var vs := arr[Mesh.ARRAY_VERTEX] as PackedVector3Array
+			for v in vs:
+				pts.append(mi.global_transform * v)
+			# Punkty co ~5 mm na krawędziach trójkątów: płaski dół litery D
+			# ma wierzchołki tylko na końcach, środkowe wycinki byłyby puste.
+			var ids = arr[Mesh.ARRAY_INDEX]
+			var n: int = (ids as PackedInt32Array).size() if ids != null else vs.size()
+			for t in range(0, n - 2, 3):
+				for e in range(3):
+					var ia: int = ids[t + e] if ids != null else t + e
+					var ib: int = ids[t + (e + 1) % 3] if ids != null else t + (e + 1) % 3
+					var a := mi.global_transform * vs[ia]
+					var b := mi.global_transform * vs[ib]
+					var m := maxi(1, ceili(a.distance_to(b) / 0.005))
+					for j in range(m):
+						dense.append(a.lerp(b, float(j) / m))
+		var ax: Vector3 = (fr[1] as Vector3).cross(fr[2]).normalized()
+		var rr := rim_radius(pts, fr[0], ax, fr[1])
+		if rr > 0.0:
+			_rim_r = rr
+			_rim_rs = rim_radii(dense, fr[0], ax, fr[1], rr)
+	_concept_steer.basis = keep
+	return true
+
+
+## Promień osi rurki w RIM_SECTORS wycinkach kąta (jak rim_radius):
+## środek między zewnętrzną krawędzią rurki w wycinku a najbliższym
+## punktem nie dalej niż TUBE_SPAN do środka od niej. Rurka conceptu nie
+## jest okrągła w przekroju (po bokach ok. 1,8 cm w promieniu, na dole
+## ok. 3,3 cm), więc stała grubość nie wystarcza; TUBE_SPAN odcina
+## piastę i większość szprych. Wycinki bez punktów - median_r.
+## pts muszą być gęste (punkty na krawędziach trójkątów, nie same
+## wierzchołki - płaski dół litery D ma wierzchołki tylko na końcach).
+const TUBE_SPAN := 0.035
+static func rim_radii(pts: PackedVector3Array, c: Vector3, ax: Vector3, r: Vector3,
+		median_r: float) -> PackedFloat32Array:
+	const N := RIM_SECTORS
+	var rr := (r - ax * r.dot(ax)).normalized()
+	var uu := ax.cross(rr)
+	var ds := PackedFloat32Array()
+	var ks := PackedInt32Array()
+	ds.resize(pts.size())
+	ks.resize(pts.size())
+	var hi := PackedFloat32Array()
+	hi.resize(N)
+	hi.fill(0.0)
+	for i in range(pts.size()):
+		var v := pts[i] - c
+		v -= ax * v.dot(ax)
+		ds[i] = v.length()
+		ks[i] = int(floor((atan2(v.dot(uu), v.dot(rr)) + PI) / TAU * N)) % N
+		hi[ks[i]] = maxf(hi[ks[i]], ds[i])
+	var lo := PackedFloat32Array()
+	lo.resize(N)
+	lo.fill(INF)
+	for i in range(ds.size()):
+		if ds[i] >= hi[ks[i]] - TUBE_SPAN:
+			lo[ks[i]] = minf(lo[ks[i]], ds[i])
+	var out := PackedFloat32Array()
+	out.resize(N)
+	out.fill(median_r)
+	for k in range(N):
+		# Pusty wycinek albo sam okruch (hi daleko od wieńca) - mediana.
+		if hi[k] > 0.5 * median_r:
+			out[k] = 0.5 * (lo[k] + hi[k])
+	return out
+
+
+## Promień osi rurki wieńca z wierzchołków siatki kierownicy (świat):
+## środek c, oś kolumny ax, kierunek odniesienia r w płaszczyźnie wieńca.
+## W 36 wycinkach kąta - połowa sumy najdalszego i najbliższego wierzchołka
+## rurki (dalej niż 0,75 najdalszego w ogóle; szprychy i piasta odpadają);
+## mediana po wycinkach, bo wycinki ze szprychą zaniżają wynik.
+## 0 = za mało punktów.
+static func rim_radius(pts: PackedVector3Array, c: Vector3, ax: Vector3, r: Vector3) -> float:
+	const N := 36
+	var rr := (r - ax * r.dot(ax)).normalized()
+	var uu := ax.cross(rr)
+	var dmax := 0.0
+	var ds := PackedFloat32Array()
+	var ks := PackedInt32Array()
+	for p in pts:
+		var v := p - c
+		v -= ax * v.dot(ax)
+		var d := v.length()
+		ds.append(d)
+		ks.append(int(floor((atan2(v.dot(uu), v.dot(rr)) + PI) / TAU * N)) % N)
+		dmax = maxf(dmax, d)
+	var lo := PackedFloat32Array()
+	var hi := PackedFloat32Array()
+	lo.resize(N)
+	hi.resize(N)
+	lo.fill(INF)
+	hi.fill(0.0)
+	for i in range(ds.size()):
+		if ds[i] < 0.75 * dmax:
+			continue
+		lo[ks[i]] = minf(lo[ks[i]], ds[i])
+		hi[ks[i]] = maxf(hi[ks[i]], ds[i])
+	var mids: Array[float] = []
+	for k in range(N):
+		if hi[k] > 0.0:
+			mids.append(0.5 * (lo[k] + hi[k]))
+	if mids.size() < N / 2:
+		return 0.0
+	mids.sort()
+	return mids[mids.size() / 2]
 var _tail_mat: StandardMaterial3D
 var _paint_mat: StandardMaterial3D
 ## Materiały kabiny i karoserii, które prześwitują w widoku z kokpitu.
@@ -689,6 +852,15 @@ func set_hazard(on: bool) -> void:
 			_hazard_stars.append(mi)
 	for mi in _hazard_stars:
 		mi.visible = on
+
+
+## Gwiazdki długich i awaryjnych to też MeshInstance3D w dzieciach auta -
+## pętle wyglądu (sedan/model, concept) ich nie ruszają. Inaczej auto
+## z puli po korku, przestylowane na sedana, migało awaryjnymi na stałe
+## (gwiazdki widoczne przy _hazard_on false - set_hazard(false) nic nie
+## robił; trap_drive_test korek, przegląd gęstości 2026-12-20).
+func _is_light_star(n: Node) -> bool:
+	return _hazard_stars.has(n) or _beam_stars.has(n)
 
 
 ## Ustawia rodzaj napędu i moc maksymalną [kW]. Krzywa momentu jest
@@ -2552,7 +2724,7 @@ func _build_steering_wheel(bakelite: Material, alu: Material, chrome: Material, 
 	column.add_child(_steering_wheel)
 	var wp := {}
 	# Wieniec Ø 39 cm, cienki (Ø 20 mm), czarny i lekko błyszczący.
-	_ip_ring(wp, bakelite, 0.188, 0.010, Vector3.ZERO, Basis(), 40, 8)
+	_ip_ring(wp, bakelite, SEDAN_RIM_R, 0.010, Vector3.ZERO, Basis(), 40, 8)
 	# Piasta cofnięta 4,5 cm ku kolumnie ("głęboka" kierownica), miękka
 	# nakładka klaksonu, gładki chromowany środek bez znaku.
 	_ip_cyl(wp, bakelite, 0.045, 0.045, 0.03, Vector3(0.0, -0.045, 0.0), Basis(), 16)
@@ -3273,7 +3445,7 @@ func set_body_model(kind: String) -> void:
 		gauges.position = _sedan["gauges"] + gshift
 	# Wygląd sedana: karoseria, kabina, koła, spojlery, wycieraczki.
 	for c in get_children():
-		if c is MeshInstance3D or c.name in ["SteeringColumn", "Windshield", "SpoilerSmall", "SpoilerLarge"]:
+		if (c is MeshInstance3D and not _is_light_star(c)) or c.name in ["SteeringColumn", "Windshield", "SpoilerSmall", "SpoilerLarge"]:
 			(c as Node3D).visible = not concept
 	if not concept:
 		set_spoiler(spoiler)
@@ -3555,7 +3727,7 @@ func _style_visuals(on: bool) -> void:
 	# Gracz w modelu z epoki zostaje w kokpicie sedana (inbox: "kokpit
 	# z sedana przesunięty do seat") - etap 3, na razie tylko boty.
 	for ch in get_children():
-		if ch is MeshInstance3D or ch.name in ["SteeringColumn", "Windshield", "SpoilerSmall", "SpoilerLarge"]:
+		if (ch is MeshInstance3D and not _is_light_star(ch)) or ch.name in ["SteeringColumn", "Windshield", "SpoilerSmall", "SpoilerLarge"]:
 			(ch as Node3D).visible = not on
 	if not on:
 		set_spoiler(spoiler)

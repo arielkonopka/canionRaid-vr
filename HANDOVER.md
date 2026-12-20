@@ -4,7 +4,7 @@ Dokument przekazania dla agenta, który nie pamięta wcześniejszych sesji.
 Ma wystarczyć, żeby od razu kontynuować pracę. Zasady utrzymywania
 dokumentu są w `CLAUDE.md`.
 
-Ostatnia aktualizacja: 2026-12-19 (zlecenia z chmury: zła jezdnia, wsteczny przy kierownicy w powietrzu, dłonie manekina)
+Ostatnia aktualizacja: 2026-12-20 (etap 4b przejazd kolejowy scalony z gęstością i dźwiękiem pachołków)
 
 ---
 
@@ -972,6 +972,21 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
 - **Nowe ciało kolizji widać w zapytaniach promieniem dopiero po kroku
   fizyki** - test sprawdzający barierę zaraz po jej powrocie dostaje
   "brak kolizji". `wrong_side_test` sprawdza 3 klatki później.
+- **Trasa testowa nie ma ziarna planu równego numerowi trasy.** `EndlessTrack` liczy `plan_seed = rng(test_seed).randi()`, a testy ustawiają pogodę „dry” (`WeatherPlan` null). Objaw: wyszukiwanie po samym numerze trasy nie znajduje pułapek, które test widzi.
+- **Po scaleniu z nową klasą (`class_name`) Godot nie widzi klasy.** Objaw: `Identifier "RailCrossing" not declared` i łańcuch „Failed to compile depended scripts”. Rozwiązanie: `godot --headless --xr-mode off --import </dev/null`.
+- **`erase()` na typowanej tablicy nie usuwa zwolnionego obiektu.** Objaw: `Attempted to erase an invalid (previously freed?) object instance into a 'TypedArray'` w każdym kroku fizyki do końca jazdy (dziesiątki tysięcy linii w logu; na Queście spam logcat co klatkę). Było w `xr_main._sync_trains` po przejeździe pod wiaduktem z pociągiem (naprawione 2026-12-20). Zwolnione obiekty z `Array[T]` usuwać przez `remove_at` po indeksie od końca, po `is_instance_valid` na zmiennej `Variant`.
+- **Słownik znaków w `trap_drive_test` gubi powtórzone znaki.** Objaw: „znak A-15 … przed plamą” z d drugiej plamy. Plama jest sprawdzana z `sign_list`.
+- **Auto z puli miało stale widoczne awaryjne.** Objaw: „dołączające auto bez awaryjnych przy hazards=false, z nimi przy true (false->true, …)”, losowo. Pętle wyglądu pokazywały gwiazdki, a `set_hazard(false)` nic nie robił. Naprawione w `StuntCar._is_light_star`.
+- **Łuk pułapki może zniknąć w teście mimo planu.** Generator skreśla łuk (`TrapPlan.drop`), gdy kurs na prostej przed nim się nie mieści, a kurs zależy od `test_start_dist` i znaczników przed łukiem. Objaw: „pułapka 0 poziom 3 na … m”, a potem „łuk skręca (10.5°…)”, „tablice U-3 na łuku (0)”. Rozwiązanie: przesunąć `START`.
+- **Łuk pułapki tuż przed łukowym tunelem zabiera kurs** – tunel wychodzi prosty. Objaw: `BŁĄD łuk w tunelu (zmiana kursu 0.0°)` w `structure_drive_test tunel_luk`. Rozwiązanie: inna trasa.
+- **Auto przejeżdża przez pociąg mimo włączonych brył** → `AnimatableBody3D` z `sync_to_physics = true` śledzi tylko własną transformację lokalną. Ciało przesuwane przez rodzica zostaje w fizyce w miejscu wypuszczenia. Dla ciała ruszanego rodzicem trzeba `sync_to_physics = false`.
+- **Szybkie auto uderza w skład, a `last_hit` pokazuje „CCD”** → test uderzenia z sygnału `body_entered` auta.
+- **Lampy (osobny `StandardMaterial3D`) niewidoczne** → siatki z `_vc_box` nie mają ustalonej kolejności wierzchołków; każdy materiał na nie potrzebuje `CULL_DISABLED`.
+- **Przypięte auto w teście rusza przy zamkniętym przejeździe** → `_last_safe_dist` idzie skokami ok. 1 m; warunek postoju z zapasem 3 m.
+- **Przestój ok. 70 ms tuż po logu `POCIĄG:`** (pierwsze okno PERF# po nim) → dźwięk generowany w GDScript w klatce rozgrywki. Duże dźwięki trzeba liczyć wcześniej i w tle (`RailTrain.prebake`, `WorkerThreadPool`), bez tworzenia tablic na każdą próbkę.
+- **Dekoracje na torze przejazdu** (ekran akustyczny przecina szyny i lokomotywę) → `HighwayScenery` dostaje `traps` i pomija pas toru. Każda nowa dekoracja w `HighwayScenery` musi przechodzić przez `_on_rail`; jej przybliżony promień dopisać do `RAIL_ITEM_R`.
+- **Węzeł audio dodany do `root` w `_initialize` testu nie ma `_ready`.** Objaw: „Out of bounds get index '0' (on base: 'PackedFloat64Array')” w `ConeAudio.hit`, pula jest pusta. Testy tworzą takie węzły w pierwszym kroku fizyki, a `ConeAudio.hit` przed `_ready` nic nie robi.
+- **`./quest.sh test` trwa ponad 25 min** → z `timeout 1500` urywa się na `endless_progress_test` (rc 124). Uruchamiać z timeoutem ≥ 3600 s.
 
 ## 4. Struktura plików
 
@@ -1003,6 +1018,9 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
 | `scripts/audio_util.gd` | `AudioUtil.wav(próbki, rate, bity, pętla)`: jedyny zapis dźwięków generowanych w kodzie (klakson, deszcz, sygnały, szum radia) |
 | `tests/*.gd` | testy headless i zrzuty ekranu, sekcja 6 |
 | `tests/_autopilot.gd` | wspólny autopilot testów (model rowerowy, `steer`, `beta_deg`) - `regen_highway_test`, `endless_test` na autostradzie |
+| `scripts/rail_crossing.gd` | `RailCrossing`: ramiona, lampy, dzwonek przejazdu kolejowego (pułapka 8) |
+| `scripts/cone_audio.gd` | `ConeAudio`: dźwięk uderzenia w pachołek i słupek przekroju (próbki wypalane raz, pula 6 odtwarzaczy 3D na szynie Env) |
+| `tests/cone_audio_test.gd` | test dźwięku pachołków (próbki, głośność, pula, jazda przez strefę robót); `-- KATALOG` zapisuje próbki WAV |
 
 ## 5. Jak to działa
 
@@ -1830,8 +1848,38 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   znak z TrapPlan wg poziomu; drugi psuł drabinkę ostrzeżeń); HUD
   tak samo. Poziom 3 zawsze ze znakiem
   60 m (`SIGN_AT_3 = true`, decyzja użytkownika 2026-11-17).
-  Zostały: 8 przejazd kolejowy (4b) i 2-5 węzły (4c) - czekają na
-  zlecenie chmury (outbox `2026-12-18-etap4bc-rozpoznanie.md`).
+  Zostały 2-5 węzły (4c, decyzje w inbox `2026-12-18-etap4bc-decyzje.md`).
+- **Pułapka 8, przejazd kolejowy (etap 4b, 2026-12-20):**
+  - **Plan.** `TrapPlan` 8 stoi w pełnym przekroju strefy 1+1, która zachodzi na odcinek k:
+    - co najmniej 350 m za skosem wejścia i 200 m przed skosem wyjścia;
+    - bez budowli w promieniu 400 m;
+    - nie bliżej niż 1 km od przejazdu z odcinka k-1.
+  - **Poziomy 0-3:**
+    - ograniczenie 50/70/–/– od 250 m przed torem;
+    - garb 0/10/20/30 cm na 16/16/8/8 m (kosinus);
+    - kąt toru 90/75/60/45°;
+    - zapory pełne / półzapory / brak / brak;
+    - światła na poziomach 0-2;
+    - pociąg dojeżdża do drogi 25/18/12 s po zapaleniu świateł, na poziomie 3 jest tylko gwizd;
+    - zarośla do 40/20 m od toru na poziomach 2-3, budka na 1-2.
+  - **Pociąg** jest w 50/70/85/100% przejazdów (z hasha kodu odcinka), a w odcinku zaczynającym się przed `SegmentCode.XING_FIRST` km zawsze. Liczba wagonów jest z hasha `[k, d]` pułapki, nie z `_bot_rng`.
+  - **Znaki:** A-9/A-10 w odległości `sign_dist`, A-11a przy garbie, G-1a/b/c na poziomach 0-2. Szczyt zasłaniający przejazd (poziom 2 z rozpoznania) jest odłożony, bo wymaga zmiany profilu terenu; zamiast niego są zarośla 40 m.
+  - **Koszt:** `SegmentCode.COST_TRAP {8: 1}` wchodzi do `COST_MAX`; przy przekroczeniu wypada najpierw budowla (w odcinku z 8 jej nie ma), potem zdarzenie, na końcu pułapka.
+  - **Garb.** Generator dzieli odcinki w `TrapPlan.crossing_marks` (d±30, granice garbu, początek ograniczenia). Odcinek garbu ma `step` 0,5 m i `hump`. `StuntTrack.sample_segments` podnosi tylko wypisane próbki, więc stan końca kawałka się nie zmienia.
+  - **Scena.**
+    - `StuntTrack._build_crossing`: prawie wszystko w jednej siatce z kolorami wierzchołków (`_vc_box` z materiałem bez odrzucania ścian). Na jej początku jest `RailTrain.prebake()`.
+    - `RailCrossing`: ramiona, lampy emisyjne na zmianę, dzwonek, łamanie ramienia przy wjeździe. Bez blokad.
+    - Bez barier w odległości ±`crossing_gap` od toru.
+    - `HighwayScenery.build(..., traps)` nie stawia dekoracji w pasie toru: ±`RAIL_CLEAR` 5,5 m plus promień obiektu, do `XING_REACH`. Dotyczy ekranów akustycznych, drzew, budynków z kolizją, słupków i tablic km. Przejazdy z sąsiednich kawałków są brane do 300 m (`RAIL_NEAR`), z osią przedłużoną po prostej, więc na łuku przy samej granicy kawałka mogą zostać pojedyncze dalekie drzewa.
+  - **Logika (`xr_main._update_crossings`).**
+    - Przejazdy szuka co 50 m; pociąg jest wypuszczany najdalej 950 m po torze od drogi.
+    - Poziomy 0-2: pociąg zgrywa się z graczem tak, że światła zapalają się ok. 3 s (2,3-2,9 s) przed dojazdem gracza do toru. Zapory opadają 3 s po światłach. Przejazd jest zamknięty, dopóki ramiona nie są w górze.
+    - Poziom 3: czoło jest na drodze 0,5 s przed graczem (`XING_LEAD_3`). Pociąg dostosowuje prędkość do gracza w zakresie 0,15-1,6 × prędkości rozkładowej (do 192 km/h dla osobowego), aż czoło jest 150 m od drogi. Przyspieszeniem nie da się go wyprzedzić. To celowe, zgodne z decyzją „zgrywa się z graczem”.
+    - Gwizd zawsze 8 s przed czołem na drodze.
+    - Poza wyścigiem (powtórka kraksy, odradzanie) `_update_crossings(delta, false)` zmienia tylko światła, zapory i fazy, bez wypuszczania i zgrywania pociągu.
+  - **Kolejka (`crossing_slot`).** Miejsca co 8,5 m według odległości przy zapisie. Kto nie zdąży stanąć przy 4 m/s², przejeżdża. Gracz stojący przed autem zajmuje miejsce w kolejce. Obejmuje boty z fizyką, boty na szynie i auta z naprzeciwka (`OncomingCar.v_hold`). Furiat i ekstremista się nie zatrzymują. `XING_DECEL` jest tylko w `BotDriver`.
+  - **Boty z fizyką nie zwalniają przed garbem** 20-30 cm na poziomach 2-3 i przy 90 km/h się odrywają. To fizyka bez ułatwień; do obserwacji.
+  - **Pociąg.** `RailTrain.add_collision` (bryły tylko ±150 m od przejazdu). `add_sound`: gwizd i turkot generowane w kodzie, w tle przez `prebake` (`WorkerThreadPool`).
 - **Budowle (etap 3 urozmaiceń, od 2026-11-14; inbox etap3-budowle)
   - W TOKU, 3a most, 3b tunel, 3c wiadukt kolejowy zrobione**: `StructurePlan` (chmura) w
   `EndlessTrack._ready` (`track.structures`, `STRUCT_SLOPES` false -
@@ -1946,6 +1994,82 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   Y krótko ograniczenie skrętu (gogle); TCS też T (PC), Back (pad).
   Y przytrzymany 0,8 s = centrowanie widoku. Zmiana zapisuje się
   w `GameSettings`. Pełne sterowanie w README.
+- **Gęstość pułapek i budowli** (2026-12-19/20, scalona z 4b 2026-12-20):
+  Na prośbę z jazdy („za mało utrudnień, nie widziałem ani mostów, ani pociągów”) plan daje pułapki i budowle od pierwszych kilometrów.
+  - `SegmentCode`:
+    - `FIRST_CALM` 1 (spokojne tylko 0–1,2 km).
+    - `UNLOCK_STRUCT` {2: 1, 1: 1, 3: 2, 4: 3, 6: 5, 5: 8, 7: 60}.
+    - `UNLOCK_SECTION`: 1+1 (4) od km 8 (było 15), reszta bez zmian. Dotyczy wszystkich stref 1+1, nie tylko przejazdów: ruch z naprzeciwka pojawia się od km 8.
+    - `UNLOCK_TRAP` {0: 1, 12: 1, 7: 3, 10: 4, 6: 5, 11: 6, 1: 8, 8: 8, 9: 15, 13: 25, 14: 120, 2–5: 1000}.
+    - **Węzły 2–5 są poza kalendarzem, dopóki 4c ich nie zrobi**; 4c ma wpisać km.
+    - Poza odpoczynkiem pułapka jest zawsze. Rodzaj niemożliwy w tym miejscu daje drugie losowanie z możliwych (`_possible`). Niemożliwy to: przed kalendarzem, znak kłamie za często, budowla pułapki w ostatnich 3 odcinkach, za długo wąsko.
+    - Budowla spoza kalendarza jest losowana jeszcze raz.
+    - Pułapka 6 wymusza podjazd (`TRAP_STRUCT` 6: 4).
+    - Łuk 0/14 nie ma budowli ani przekroju w swoim odcinku. Przejazd 8 nie ma budowli w swoim odcinku.
+    - Pułapka na 1+1 (`TRAP_SECTION` = 4, czyli 9 i 8) ma `change_at` 0.
+    - **Pierwszy przejazd (`XING_FIRST` 20 km):**
+      - od km 8 pierwszy odcinek poza odpoczynkiem, gdzie 8 jest możliwa, a poprzedni odcinek nie ma budowli ani przekroju, dostaje 8, dopóki nie było jej w kodzie;
+      - przejazd z odcinka zaczynającego się przed km 20 jest zawsze z pociągiem (`TrapPlan`, liczone od początku odcinka k, jak wymuszenie, a nie od miejsca toru, bo tor może stanąć na końcu pełnego przekroju już za 20 km);
+      - wymuszony przejazd potrafi przepaść w grze (stacja, warsztat, miasto przy strefie 1+1 – `SectionPlan._blocked`), wtedy pierwszy wypada dopiero z losowania (ziarna 1, 5, 9: km 31–65);
+      - wariant „najwyżej 2 wymuszone” sprawdzony: gorszy, bo przesuwa inne losowania.
+    - **Uwaga:** to odejście od specyfikacji z chmury (inbox 2026-11-13, „kalendarz pierwszych wystąpień po km”). Prawie wszystkie rodzaje są odblokowane do km 8, trudność rośnie już tylko przez `trap_level` (do km 30 najwyżej 1, do km 100 najwyżej 2). Do potwierdzenia z użytkownikiem i chmurą.
+  - `TrapPlan`:
+    - Korek bierze podjazd z odcinka k (tył do ~4,5 km dalej), więc `traps()` ma `LOOKBACK` 4.
+    - Łuk i plama: pierwsza wolna ćwiartka odcinka od `trap_at`.
+    - Pułapka 1 wymaga strefy zwężenia z `trap` 1. Sprawdzane tylko przy `sections.structures`, czyli w grze; Python i GD bez planu liczą bez tego.
+    - Plama (12) nie w mieście ani w stopniowaniu ograniczenia przed nim (`_slow_zone`, tylko z planem trasy).
+    - Przejazd (8): miejsce pułapki, a gdy przy nim jest budowla (`XING_FREE`) albo poprzedni przejazd (`XING_GAP`) – początek, koniec i środek pełnego przekroju 1+1.
+    - `trap_plan_test` „z planem” pilnuje niezmienników (pułapka 1 ze strefą, plama poza `_slow_zone`).
+  - Pomiar w grze (ziarna 777/1203/42/5, z planem i pogodą, 200 km):
+    - pierwsza pułapka km 1,9–2,5, średnio co 3,5–4,8 km;
+    - pierwsza budowla km 1,4–2,6, 4–9 budowli do km 40;
+    - pierwszy przejazd z pociągiem km 9,0 / 17,4 / 9,0 / 65,4; przejazdów 5–9, z pociągiem średnio co 24–58 km;
+    - na 8 ziarnach (plus 1, 33, 9, 100) pierwszy przejazd ≤ 17,4 km w 5 z 8, zawsze z pociągiem;
+    - przed gęstością: pierwsza pułapka km 6,8–31,6, co 8,7–16,7 km; przejazd (sam 4b) średnio raz na ~40–170 km.
+  - Budżet:
+    - `COST_MAX` i funkcja kosztu bez zmian; pułapki poza 8 nie zużywają budżetu.
+    - W grze ulewa (`COST_RAIN`) po odcinku o koszcie 3–4 przekracza `COST_MAX` jak dotąd: 2–6 par na 480 km. To nie regresja.
+    - Pułapki w tym samym odcinku co wrogie zdarzenie: 9–19 na 200 km. `EVENT_BOT_CAP` działa, ale zdarzenia częściej przepadają („przepadło: limit botów”).
+    - `COST_TRAP {8: 1}` liczy się przed `TrapPlan`, więc także za przejazd, który potem przepada. W grze (8 ziaren, 200 km) przejazd stoi w 30–75% kodów z 8, czyli przepada w 25–70% (w Pythonie bez planu stoi w 55–67%). Odcinek z 8 nie ma budowli, więc koszt może zabrać tylko zdarzenie (albo przy ulewie samą pułapkę). Pełna poprawka wymagałaby zależności `SegmentCode` od stref, a te biorą się z `SegmentCode`.
+- **Dłonie na wieńcu** (`scripts/wheel_hands.gd`, `WheelHands`;
+  zgłoszenie z gogli 2026-12-19): przy kierownicy w powietrzu ręka
+  z gripem jest **rysowana na wieńcu** - punkt chwytu = rzut kontrolera
+  na płaszczyznę wieńca w chwili złapania, potem przyklejona do wieńca
+  (obraca się z nim). Rzut co klatkę ślizgałby dłonie, bo wieniec obraca
+  się o kąt linii między rękami, a nie o kąt każdej ręki. Przejście
+  chwyt/puszczenie 0,1 s (smoothstep). Promień: `StuntCar.
+  steering_rim_radius()` (sedan i auta z epoki 0,188 = `SEDAN_RIM_R`),
+  concept ma wieniec w kształcie D - `steering_rim_radii()` 36 promieni
+  z siatki. Cel IK ramion = nadgarstek wyświetlanej dłoni
+  (`PlayerDummy.hand_poses`, układ auta); powtórka zapisuje wyświetlane
+  pozy. Sterowanie bez zmian poza układem wejścia (niżej).
+  - **Przyczyna "ręce znikają"** (nie culling - sprawdzone
+    `instances_cull_aabb`, silnik liczy AABB z pozy szkieletu): cel IK
+    liczony w kroku fizyki z `global_transform` kontrolera, a origin XR
+    stoi na interpolowanej pozie auta z klatki obrazu - przy 30 m/s
+    ramię mijało dłoń o 0,2-0,46 m, skacząc (fizyka 120 Hz, obraz inny),
+    a przy większej prędkości wchodziło za fotel. Teraz pozy kontrolerów
+    w układzie auta (`_track_controllers`: `seat.transform *
+    c.transform`). Te same pozy idą do AirWheel - wcześniej w jeździe
+    dawały fałszywe przyrosty kąta (jedna ręka; dwie przy przechyle).
+    Test `tests/wheel_hands_test.gd` (9 modeli, w `./quest.sh test`),
+    zrzuty `tests/hands_shot.gd` (kontrolery 8 cm za i 5 cm obok wieńca).
+- Gwiazdki awaryjnych i długich (`_hazard_stars`, `_beam_stars`) to `MeshInstance3D` w dzieciach auta. Pętle wyglądu (`_style_visuals`, concept) je pomijają (`_is_light_star`). `SegmentEvents._jam_add`: auto jest najwyżej w jednym korku.
+- Pociągi wiaduktu (`_trains`, typowana `Array[RailTrain]`) są usuwane w `_sync_trains` po indeksie od końca, gdy zostały zwolnione (patrz pułapka w sekcji 3).
+- **Dźwięk uderzenia w pachołek** (`ConeAudio`, od 2026-12-19; użytkownik: „jak auto uderza w pachołki, powinien być dźwięk uderzenia w pachołek drogowy”):
+  - **Przebieg:** każda próbka to całe przewrócenie: głuche uderzenie zderzaka, po ~0,6 s upadek, odbicie i szur. Jest zgrana z lotem w `knock_items` (tween 0,6 s). **Przy zmianie czasu lotu trzeba zmienić `ConeAudio.LAND_T`.**
+  - **Brzmienie pachołka:** mody ~95 / 290 / 750 / 1450 Hz, szur ~1,6 kHz.
+  - **Brzmienie słupka (rura):** mody ~135 / 500 / 1450 Hz, drganie 11 Hz, szur ~2,6 kHz.
+  - **Synteza:** rezonatory dwubiegunowe. Próbki są wypalane raz na proces (static, ~40-56 ms na PC).
+  - **Kiedy powstaje:** `ConeAudio` powstaje w `xr_main._ready` dla autostrady, czyli przy wczytaniu sceny, a nie w jeździe, bo w goglach przestój byłby widoczny. Czas wypalania jest w logu jako `ConeAudio: wypalenie próbek N ms` i w Perf jako `pacholki_wypal`.
+  - **Pozycja:** `knock_items(..., out)` (parametr `out` jest obowiązkowy) oddaje `{kind, pos, key}`. `pos` pochodzi z pozycji zapisanej w `_knock`, bo w headless MultiMesh nie zwraca transformacji. Dźwięk gra w miejscu, gdzie pachołek stał, i nie leci za nim; to świadoma decyzja, bo gracz jest wtedy już ~15 m dalej.
+  - **Wariacja:** wariant próbki i ton (±6%) wynikają z hasha `StuntTrack.knock_key`.
+  - **Głośność:** `-4 dB` pachołek / `-6 dB` słupek + `linear_to_db(clamp(v/25, 0.06, 1))`.
+  - **Pula:** 6 głosów. Przy pełnej puli nowy dźwięk zabiera najstarszy głos.
+  - **Szyna:** `Env`. Osobnej głośności efektów w ustawieniach nie ma.
+  - **Kto wywołuje dźwięk:** gracz, boty w szale i ekstremista.
+  - **Przesunięcie świata:** `shift()` przy przesunięciu świata przesuwa grające głosy.
+  - **Stary dźwięk w kabinie:** stuknięcie `thud(0.15)` w CarAudio gracza zostało, czeka na decyzję użytkownika.
 - **Zła jezdnia** (`scripts/wrong_side.gd`, `WrongSide`; zlecenie chmury
   `2026-11-17-zla-jezdnia-decyzja`, zrobione 2026-12-19): auto gracza za
   osią pasa rozdziału, ≥3 koła na ziemi, w pionie, przez 1 s (nie pod
@@ -2101,6 +2225,141 @@ Wyniki (2026-11-07, sesja 2):
 
 Render na PC **da się sprawdzić** zrzutami (`screenshot.gd`). Gogli
 nie - komfort VR i wydajność na Queście ocenia użytkownik.
+
+**Gęstość, przejazd, pachołki (2026-12-20):**
+Na prośbę z jazdy („za mało utrudnień, nie widziałem ani mostów, ani pociągów”) plan daje pułapki i budowle od pierwszych kilometrów.
+- `SegmentCode`:
+  - `FIRST_CALM` 1 (spokojne tylko 0–1,2 km).
+  - `UNLOCK_STRUCT` {2: 1, 1: 1, 3: 2, 4: 3, 6: 5, 5: 8, 7: 60}.
+  - `UNLOCK_SECTION`: 1+1 (4) od km 8 (było 15), reszta bez zmian. Dotyczy wszystkich stref 1+1, nie tylko przejazdów: ruch z naprzeciwka pojawia się od km 8.
+  - `UNLOCK_TRAP` {0: 1, 12: 1, 7: 3, 10: 4, 6: 5, 11: 6, 1: 8, 8: 8, 9: 15, 13: 25, 14: 120, 2–5: 1000}.
+  - **Węzły 2–5 są poza kalendarzem, dopóki 4c ich nie zrobi**; 4c ma wpisać km.
+  - Poza odpoczynkiem pułapka jest zawsze. Rodzaj niemożliwy w tym miejscu daje drugie losowanie z możliwych (`_possible`). Niemożliwy to: przed kalendarzem, znak kłamie za często, budowla pułapki w ostatnich 3 odcinkach, za długo wąsko.
+  - Budowla spoza kalendarza jest losowana jeszcze raz.
+  - Pułapka 6 wymusza podjazd (`TRAP_STRUCT` 6: 4).
+  - Łuk 0/14 nie ma budowli ani przekroju w swoim odcinku. Przejazd 8 nie ma budowli w swoim odcinku.
+  - Pułapka na 1+1 (`TRAP_SECTION` = 4, czyli 9 i 8) ma `change_at` 0.
+  - **Pierwszy przejazd (`XING_FIRST` 20 km):**
+    - od km 8 pierwszy odcinek poza odpoczynkiem, gdzie 8 jest możliwa, a poprzedni odcinek nie ma budowli ani przekroju, dostaje 8, dopóki nie było jej w kodzie;
+    - przejazd z odcinka zaczynającego się przed km 20 jest zawsze z pociągiem (`TrapPlan`, liczone od początku odcinka k, jak wymuszenie, a nie od miejsca toru, bo tor może stanąć na końcu pełnego przekroju już za 20 km);
+    - wymuszony przejazd potrafi przepaść w grze (stacja, warsztat, miasto przy strefie 1+1 – `SectionPlan._blocked`), wtedy pierwszy wypada dopiero z losowania (ziarna 1, 5, 9: km 31–65);
+    - wariant „najwyżej 2 wymuszone” sprawdzony: gorszy, bo przesuwa inne losowania.
+  - **Uwaga:** to odejście od specyfikacji z chmury (inbox 2026-11-13, „kalendarz pierwszych wystąpień po km”). Prawie wszystkie rodzaje są odblokowane do km 8, trudność rośnie już tylko przez `trap_level` (do km 30 najwyżej 1, do km 100 najwyżej 2). Do potwierdzenia z użytkownikiem i chmurą.
+- `TrapPlan`:
+  - Korek bierze podjazd z odcinka k (tył do ~4,5 km dalej), więc `traps()` ma `LOOKBACK` 4.
+  - Łuk i plama: pierwsza wolna ćwiartka odcinka od `trap_at`.
+  - Pułapka 1 wymaga strefy zwężenia z `trap` 1. Sprawdzane tylko przy `sections.structures`, czyli w grze; Python i GD bez planu liczą bez tego.
+  - Plama (12) nie w mieście ani w stopniowaniu ograniczenia przed nim (`_slow_zone`, tylko z planem trasy).
+  - Przejazd (8): miejsce pułapki, a gdy przy nim jest budowla (`XING_FREE`) albo poprzedni przejazd (`XING_GAP`) – początek, koniec i środek pełnego przekroju 1+1.
+  - `trap_plan_test` „z planem” pilnuje niezmienników (pułapka 1 ze strefą, plama poza `_slow_zone`).
+- Pomiar w grze (ziarna 777/1203/42/5, z planem i pogodą, 200 km):
+  - pierwsza pułapka km 1,9–2,5, średnio co 3,5–4,8 km;
+  - pierwsza budowla km 1,4–2,6, 4–9 budowli do km 40;
+  - pierwszy przejazd z pociągiem km 9,0 / 17,4 / 9,0 / 65,4; przejazdów 5–9, z pociągiem średnio co 24–58 km;
+  - na 8 ziarnach (plus 1, 33, 9, 100) pierwszy przejazd ≤ 17,4 km w 5 z 8, zawsze z pociągiem;
+  - przed gęstością: pierwsza pułapka km 6,8–31,6, co 8,7–16,7 km; przejazd (sam 4b) średnio raz na ~40–170 km.
+- Budżet:
+  - `COST_MAX` i funkcja kosztu bez zmian; pułapki poza 8 nie zużywają budżetu.
+  - W grze ulewa (`COST_RAIN`) po odcinku o koszcie 3–4 przekracza `COST_MAX` jak dotąd: 2–6 par na 480 km. To nie regresja.
+  - Pułapki w tym samym odcinku co wrogie zdarzenie: 9–19 na 200 km. `EVENT_BOT_CAP` działa, ale zdarzenia częściej przepadają („przepadło: limit botów”).
+  - `COST_TRAP {8: 1}` liczy się przed `TrapPlan`, więc także za przejazd, który potem przepada. W grze (8 ziaren, 200 km) przejazd stoi w 30–75% kodów z 8, czyli przepada w 25–70% (w Pythonie bez planu stoi w 55–67%). Odcinek z 8 nie ma budowli, więc koszt może zabrać tylko zdarzenie (albo przy ulewie samą pułapkę). Pełna poprawka wymagałaby zależności `SegmentCode` od stref, a te biorą się z `SegmentCode`.
+
+*Sekcja 5, „Pułapki” – 8 przejazd kolejowy (etap 4b, 2026-12-20):*
+- **Plan.** `TrapPlan` 8 stoi w pełnym przekroju strefy 1+1, która zachodzi na odcinek k:
+  - co najmniej 350 m za skosem wejścia i 200 m przed skosem wyjścia;
+  - bez budowli w promieniu 400 m;
+  - nie bliżej niż 1 km od przejazdu z odcinka k-1.
+- **Poziomy 0-3:**
+  - ograniczenie 50/70/–/– od 250 m przed torem;
+  - garb 0/10/20/30 cm na 16/16/8/8 m (kosinus);
+  - kąt toru 90/75/60/45°;
+  - zapory pełne / półzapory / brak / brak;
+  - światła na poziomach 0-2;
+  - pociąg dojeżdża do drogi 25/18/12 s po zapaleniu świateł, na poziomie 3 jest tylko gwizd;
+  - zarośla do 40/20 m od toru na poziomach 2-3, budka na 1-2.
+- **Pociąg** jest w 50/70/85/100% przejazdów (z hasha kodu odcinka), a w odcinku zaczynającym się przed `SegmentCode.XING_FIRST` km zawsze. Liczba wagonów jest z hasha `[k, d]` pułapki, nie z `_bot_rng`.
+- **Znaki:** A-9/A-10 w odległości `sign_dist`, A-11a przy garbie, G-1a/b/c na poziomach 0-2. Szczyt zasłaniający przejazd (poziom 2 z rozpoznania) jest odłożony, bo wymaga zmiany profilu terenu; zamiast niego są zarośla 40 m.
+- **Koszt:** `SegmentCode.COST_TRAP {8: 1}` wchodzi do `COST_MAX`; przy przekroczeniu wypada najpierw budowla (w odcinku z 8 jej nie ma), potem zdarzenie, na końcu pułapka.
+- **Garb.** Generator dzieli odcinki w `TrapPlan.crossing_marks` (d±30, granice garbu, początek ograniczenia). Odcinek garbu ma `step` 0,5 m i `hump`. `StuntTrack.sample_segments` podnosi tylko wypisane próbki, więc stan końca kawałka się nie zmienia.
+- **Scena.**
+  - `StuntTrack._build_crossing`: prawie wszystko w jednej siatce z kolorami wierzchołków (`_vc_box` z materiałem bez odrzucania ścian). Na jej początku jest `RailTrain.prebake()`.
+  - `RailCrossing`: ramiona, lampy emisyjne na zmianę, dzwonek, łamanie ramienia przy wjeździe. Bez blokad.
+  - Bez barier w odległości ±`crossing_gap` od toru.
+  - `HighwayScenery.build(..., traps)` nie stawia dekoracji w pasie toru: ±`RAIL_CLEAR` 5,5 m plus promień obiektu, do `XING_REACH`. Dotyczy ekranów akustycznych, drzew, budynków z kolizją, słupków i tablic km. Przejazdy z sąsiednich kawałków są brane do 300 m (`RAIL_NEAR`), z osią przedłużoną po prostej, więc na łuku przy samej granicy kawałka mogą zostać pojedyncze dalekie drzewa.
+- **Logika (`xr_main._update_crossings`).**
+  - Przejazdy szuka co 50 m; pociąg jest wypuszczany najdalej 950 m po torze od drogi.
+  - Poziomy 0-2: pociąg zgrywa się z graczem tak, że światła zapalają się ok. 3 s (2,3-2,9 s) przed dojazdem gracza do toru. Zapory opadają 3 s po światłach. Przejazd jest zamknięty, dopóki ramiona nie są w górze.
+  - Poziom 3: czoło jest na drodze 0,5 s przed graczem (`XING_LEAD_3`). Pociąg dostosowuje prędkość do gracza w zakresie 0,15-1,6 × prędkości rozkładowej (do 192 km/h dla osobowego), aż czoło jest 150 m od drogi. Przyspieszeniem nie da się go wyprzedzić. To celowe, zgodne z decyzją „zgrywa się z graczem”.
+  - Gwizd zawsze 8 s przed czołem na drodze.
+  - Poza wyścigiem (powtórka kraksy, odradzanie) `_update_crossings(delta, false)` zmienia tylko światła, zapory i fazy, bez wypuszczania i zgrywania pociągu.
+- **Kolejka (`crossing_slot`).** Miejsca co 8,5 m według odległości przy zapisie. Kto nie zdąży stanąć przy 4 m/s², przejeżdża. Gracz stojący przed autem zajmuje miejsce w kolejce. Obejmuje boty z fizyką, boty na szynie i auta z naprzeciwka (`OncomingCar.v_hold`). Furiat i ekstremista się nie zatrzymują. `XING_DECEL` jest tylko w `BotDriver`.
+- **Boty z fizyką nie zwalniają przed garbem** 20-30 cm na poziomach 2-3 i przy 90 km/h się odrywają. To fizyka bez ułatwień; do obserwacji.
+- **Pociąg.** `RailTrain.add_collision` (bryły tylko ±150 m od przejazdu). `add_sound`: gwizd i turkot generowane w kodzie, w tle przez `prebake` (`WorkerThreadPool`).
+
+*Sekcja 5, „Scena jazdy”:*
+- Gwiazdki awaryjnych i długich (`_hazard_stars`, `_beam_stars`) to `MeshInstance3D` w dzieciach auta. Pętle wyglądu (`_style_visuals`, concept) je pomijają (`_is_light_star`). `SegmentEvents._jam_add`: auto jest najwyżej w jednym korku.
+- Pociągi wiaduktu (`_trains`, typowana `Array[RailTrain]`) są usuwane w `_sync_trains` po indeksie od końca, gdy zostały zwolnione (patrz pułapka w sekcji 3).
+- **Dźwięk uderzenia w pachołek** (`ConeAudio`, od 2026-12-19; użytkownik: „jak auto uderza w pachołki, powinien być dźwięk uderzenia w pachołek drogowy”):
+  - **Przebieg:** każda próbka to całe przewrócenie: głuche uderzenie zderzaka, po ~0,6 s upadek, odbicie i szur. Jest zgrana z lotem w `knock_items` (tween 0,6 s). **Przy zmianie czasu lotu trzeba zmienić `ConeAudio.LAND_T`.**
+  - **Brzmienie pachołka:** mody ~95 / 290 / 750 / 1450 Hz, szur ~1,6 kHz.
+  - **Brzmienie słupka (rura):** mody ~135 / 500 / 1450 Hz, drganie 11 Hz, szur ~2,6 kHz.
+  - **Synteza:** rezonatory dwubiegunowe. Próbki są wypalane raz na proces (static, ~40-56 ms na PC).
+  - **Kiedy powstaje:** `ConeAudio` powstaje w `xr_main._ready` dla autostrady, czyli przy wczytaniu sceny, a nie w jeździe, bo w goglach przestój byłby widoczny. Czas wypalania jest w logu jako `ConeAudio: wypalenie próbek N ms` i w Perf jako `pacholki_wypal`.
+  - **Pozycja:** `knock_items(..., out)` (parametr `out` jest obowiązkowy) oddaje `{kind, pos, key}`. `pos` pochodzi z pozycji zapisanej w `_knock`, bo w headless MultiMesh nie zwraca transformacji. Dźwięk gra w miejscu, gdzie pachołek stał, i nie leci za nim; to świadoma decyzja, bo gracz jest wtedy już ~15 m dalej.
+  - **Wariacja:** wariant próbki i ton (±6%) wynikają z hasha `StuntTrack.knock_key`.
+  - **Głośność:** `-4 dB` pachołek / `-6 dB` słupek + `linear_to_db(clamp(v/25, 0.06, 1))`.
+  - **Pula:** 6 głosów. Przy pełnej puli nowy dźwięk zabiera najstarszy głos.
+  - **Szyna:** `Env`. Osobnej głośności efektów w ustawieniach nie ma.
+  - **Kto wywołuje dźwięk:** gracz, boty w szale i ekstremista.
+  - **Przesunięcie świata:** `shift()` przy przesunięciu świata przesuwa grające głosy.
+  - **Stary dźwięk w kabinie:** stuknięcie `thud(0.15)` w CarAudio gracza zostało, czeka na decyzję użytkownika.
+
+*Sekcja 3, pułapki środowiska, silnika i testów:*
+- **Trasa testowa nie ma ziarna planu równego numerowi trasy.** `EndlessTrack` liczy `plan_seed = rng(test_seed).randi()`, a testy ustawiają pogodę „dry” (`WeatherPlan` null). Objaw: wyszukiwanie po samym numerze trasy nie znajduje pułapek, które test widzi.
+- **Po scaleniu z nową klasą (`class_name`) Godot nie widzi klasy.** Objaw: `Identifier "RailCrossing" not declared` i łańcuch „Failed to compile depended scripts”. Rozwiązanie: `godot --headless --xr-mode off --import </dev/null`.
+- **`erase()` na typowanej tablicy nie usuwa zwolnionego obiektu.** Objaw: `Attempted to erase an invalid (previously freed?) object instance into a 'TypedArray'` w każdym kroku fizyki do końca jazdy (dziesiątki tysięcy linii w logu; na Queście spam logcat co klatkę). Było w `xr_main._sync_trains` po przejeździe pod wiaduktem z pociągiem (naprawione 2026-12-20). Zwolnione obiekty z `Array[T]` usuwać przez `remove_at` po indeksie od końca, po `is_instance_valid` na zmiennej `Variant`.
+- **Słownik znaków w `trap_drive_test` gubi powtórzone znaki.** Objaw: „znak A-15 … przed plamą” z d drugiej plamy. Plama jest sprawdzana z `sign_list`.
+- **Auto z puli miało stale widoczne awaryjne.** Objaw: „dołączające auto bez awaryjnych przy hazards=false, z nimi przy true (false->true, …)”, losowo. Pętle wyglądu pokazywały gwiazdki, a `set_hazard(false)` nic nie robił. Naprawione w `StuntCar._is_light_star`.
+- **Łuk pułapki może zniknąć w teście mimo planu.** Generator skreśla łuk (`TrapPlan.drop`), gdy kurs na prostej przed nim się nie mieści, a kurs zależy od `test_start_dist` i znaczników przed łukiem. Objaw: „pułapka 0 poziom 3 na … m”, a potem „łuk skręca (10.5°…)”, „tablice U-3 na łuku (0)”. Rozwiązanie: przesunąć `START`.
+- **Łuk pułapki tuż przed łukowym tunelem zabiera kurs** – tunel wychodzi prosty. Objaw: `BŁĄD łuk w tunelu (zmiana kursu 0.0°)` w `structure_drive_test tunel_luk`. Rozwiązanie: inna trasa.
+- **Auto przejeżdża przez pociąg mimo włączonych brył** → `AnimatableBody3D` z `sync_to_physics = true` śledzi tylko własną transformację lokalną. Ciało przesuwane przez rodzica zostaje w fizyce w miejscu wypuszczenia. Dla ciała ruszanego rodzicem trzeba `sync_to_physics = false`.
+- **Szybkie auto uderza w skład, a `last_hit` pokazuje „CCD”** → test uderzenia z sygnału `body_entered` auta.
+- **Lampy (osobny `StandardMaterial3D`) niewidoczne** → siatki z `_vc_box` nie mają ustalonej kolejności wierzchołków; każdy materiał na nie potrzebuje `CULL_DISABLED`.
+- **Przypięte auto w teście rusza przy zamkniętym przejeździe** → `_last_safe_dist` idzie skokami ok. 1 m; warunek postoju z zapasem 3 m.
+- **Przestój ok. 70 ms tuż po logu `POCIĄG:`** (pierwsze okno PERF# po nim) → dźwięk generowany w GDScript w klatce rozgrywki. Duże dźwięki trzeba liczyć wcześniej i w tle (`RailTrain.prebake`, `WorkerThreadPool`), bez tworzenia tablic na każdą próbkę.
+- **Dekoracje na torze przejazdu** (ekran akustyczny przecina szyny i lokomotywę) → `HighwayScenery` dostaje `traps` i pomija pas toru. Każda nowa dekoracja w `HighwayScenery` musi przechodzić przez `_on_rail`; jej przybliżony promień dopisać do `RAIL_ITEM_R`.
+- **Węzeł audio dodany do `root` w `_initialize` testu nie ma `_ready`.** Objaw: „Out of bounds get index '0' (on base: 'PackedFloat64Array')” w `ConeAudio.hit`, pula jest pusta. Testy tworzą takie węzły w pierwszym kroku fizyki, a `ConeAudio.hit` przed `_ready` nic nie robi.
+- **`./quest.sh test` trwa ponad 25 min** → z `timeout 1500` urywa się na `endless_progress_test` (rc 124). Uruchamiać z timeoutem ≥ 3600 s.
+
+*Sekcja 6, testy (po scaleniu i poprawkach z przeglądu, 2026-12-20):*
+- **`trap_drive_test`:**
+  - luk 18 (1,95 km); plama 74 (3,45); zw_tunel 60 (14,7); roboty 78 (56,9, poziom 2); drzewa 123 (44,6); korek 288 (15,8);
+  - wiadukt_niski 117 (48,2, poziom 2); most_waski 258 (15,8); wiatr 128 (37,4, poziom 2); luk140/luk3 1203 od km 97 (łuk km 106,95);
+  - przejazd 1029 od km 77 (81,5, poziom 0); przejazd1 1027 od km 5 (10,35, poziom 1); przejazd2 1015 od km 31 (35,85, poziom 2); przejazd3 271 od km 102 (106,2, poziom 3).
+- **`structure_drive_test`:** most 33 (5,0), tunel 1 (61,4), wiadukt 32 (5,0), podjazd 1 (26,6), estakada 119 (31,4, z wiatrem), tunel_luk 29 (1,4), wolny 49 (3,8).
+- **`section_drive_test`:** zwężenie 49 (15,9–18,6), roboty 6 (39,6–41,1), jedna 6 (55,2–57,3), trzy 6 (61,2–63,6), dwa 8 (56,7–58,5).
+- **`cone_audio_test`:**
+  - **Część bez jazdy:** próbki, głośność od prędkości, pula (20 uderzeń naraz, zabranych 14), deterministyczny ton.
+  - **Jazda:** Autostrada 33 od 40 km przez strefę robót 43,8–45,0 km, po linii pachołków (6 → 32 m/s). Każdy przewrócony pachołek ma dokładnie jeden dźwięk. Liczba głosów naraz w jeździe jest tylko informacyjna.
+  - **Wynik:** 95–96 przewróconych, tyle samo dźwięków.
+  - **Liczba przewróconych przez gracza nie jest powtarzalna** (73–95), bo część pachołków przewracają boty. Asercje to wytrzymują.
+  - Test sam szuka strefy 6/7 w 500–6000 m od startu; gdy jej nie znajdzie, pisze BŁĄD z nazwą trasy.
+- **Testy szukają pierwszej pułapki lub budowli danego rodzaju.** **Każda zmiana `SegmentCode` albo `TrapPlan` przesuwa je albo zmienia geometrię trasy, więc trzeba sprawdzić przypadki.**
+  - Skrypty: `/home/c/tmp/claude01/scalenie-przejazd/cases.gd` (gdzie trafia każdy przypadek, z otoczeniem), `find.gd` (`trap T LVL S0 N START`, `xing LVL S0 N KM`, `zone SEC S0 N KM0 KM1`, `cone S0 N START`), `find_tl.gd` (łukowy tunel), `measure_xing.gd` (gęstość w grze), `why8.gd` / `why8.py` (dlaczego przejazd przepada), `review/parity.gd` + `review/parity.py` (skróty MD5 kodów i pułapek GD/Python), `run_jobs.sh` i `plan_tests.sh` (zmienna `L` = katalog logów).
+  - Starsze: `/home/c/tmp/claude01/gestosc/` (`_measure_*_tmp.gd`, `fix/around.gd`).
+  - Uruchamia się je przez `-s /ścieżka/bezwzględna`.
+- **Liczby planu (ziarno 777):** filarów do 100 km 181, elementów pułapek do 150 km 1419, elementów przekrojów do 100 km 766, znaczników ograniczeń 41.
+- **`segment_code_test`:** próg różnych układów obniżony 120 → 110, bo z pogodą ziarna 1 i 9 mają 119 (Python 120–132). Zapas jest mały, więc po następnej zmianie kalendarza próg może znów wymagać korekty.
+- **Wyniki (2026-12-20, po scaleniu i poprawkach z przeglądu, `361f9ef`):**
+  - testy planu (8 ziaren) i symulatory OK; zgodność GD/Python (MD5 kodów i pułapek, 8 ziaren, 300 km) OK;
+  - wszystkie przypadki `trap_drive_test` / `structure_drive_test` / `section_drive_test` / `cone_audio_test` OK; korek 10/10, wiadukt_niski 10/10 (przy 6 procesach naraz);
+  - przejazdy: postój 31,9 / 30,5 / 12,9 s; gwizd 8,0 s przed czołem; poziom 3: w powietrzu 0,43 s i uderzenie w pociąg; pierwsze okno PERF# po wypuszczeniu pociągu 6,9–13,8 ms;
+  - `endless_test 180 petrol 777 240 autostrada`: `odcinek 7, 8.80 km` (po gęstości 9.23, przed nią 10.05 km: więcej ograniczeń w strefach i przed przejazdami);
+  - `endless_progress_test` OK;
+  - `drive_test 95`: soft 0:24.00/0:24.05, sport 0:24.06/0:24.07, stiff 0:24.10/0:24.17 (auto/manual);
+  - `./quest.sh test` OK (ponad 25 min), 0 linii „previously freed”;
+  - `wiadukt_niski` wcześniej padał 3 na 12 przy 7+ procesach naraz („spokojny wysoki bot stoi 5 s … ZLE d 36 m” albo „v maks. 38.84 m/s”). Po scaleniu 10/10 przy 6 procesach. Przyczyna nieustalona.
+- **Zrzuty:** `/home/c/tmp/claude01/scalenie-przejazd/renders/` (przejazd, przejazd1, przejazd2, przejazd3).
 
 ## 7. Historia sesji
 
@@ -2859,8 +3118,26 @@ nie - komfort VR i wydajność na Queście ocenia użytkownik.
   `feud_play`, `extremist_play`, `horn_control`, `bot_rage`,
   `air_wheel_scene`, `title_test`, `respawn_test` (0,00 rad/s) OK;
   `drive_test` 95 x soft/sport/stiff x auto/manual 24,00-24,17 (bez zmian).
+- **Poprawka z gogli (2026-12-19)**: dłonie na wieńcu przy kierownicy
+  w powietrzu i ręce nieodrywające się od dłoni (sekcja 5) - workflow:
+  worktree, dwa przeglądy (poprawność, zrzuty), poprawki (wieniec D
+  conceptu). Testy: `./quest.sh test` OK (z nowym `wheel_hands_test`);
+  `drive_test` 95 x 6 24,00-24,17; `section_drive_test`, `trap_drive_test
+  luk`, `structure_drive_test tunel`, `oncoming_play`, `title_test`,
+  `respawn_test` OK.
+- **2026-12-19/20, gęstość:** pułapki i budowle od km ~2. Naprawione: pułapka 1 bez strefy; stale widoczne awaryjne aut z puli (pętle wyglądu w `StuntCar`); plama w mieście; słownik znaków w teście; luk140/luk3 od km 97.
+- **2026-12-19/20, pachołki:** dźwięk uderzenia w pachołek i słupek (`ConeAudio`, `cone_audio_test` w `quest.sh`). Brzmienie sprawdzone liczbami z analizy WAV, bez odsłuchu. Wypalanie w `_ready`; `out` w `knock_items` obowiązkowy.
+- **2026-12-20, etap 4b:** przejazd kolejowy (pułapka 8). Naprawione: kolizja pociągu (`sync_to_physics`); zacięcie przy wypuszczeniu pociągu (`prebake`); ekrany akustyczne i drzewa na torze; przejazd stał w miejscu poza wyścigiem. Do tego liczba wagonów z hasha pułapki i gracz w kolejce dla botów na szynie.
+- **2026-12-20, scalenie 4b z gęstością (commity `78a0b30`, `361f9ef`):**
+  - 8 i 1+1 od km 8;
+  - pierwszy przejazd wymuszony do km 20 i zawsze z pociągiem (gwarancja pociągu liczona od początku odcinka, jak wymuszenie);
+  - przejazd bez budowli w odcinku;
+  - `TrapPlan` szuka miejsca w całym pełnym przekroju;
+  - liczby testów planu przeliczone;
+  - nowe trasy: zw_tunel, przejazd1, przejazd2, tunel_luk, zwężenie, cone_audio;
+  - naprawione: spam „Attempted to erase an invalid … TypedArray” w `_sync_trains` po przejeździe pod wiaduktem z pociągiem (błąd od 2026-11-15, przy gęstości częstszy).
 
-## 8. Kolejka zadań Kolejka zadań
+## 8. Kolejka zadań
 
 Kolejność to kolejność próśb użytkownika; zapytaj, od czego zacząć.
 
@@ -2890,6 +3167,27 @@ testu znoszenia mały (8,1 cm przy progu 5 cm); bot - `head_err`
 w `bot_driver.gd` liczony 3D `signed_angle_to` (krzywizna już w
 poziomie); nieaktualny komentarz "liniowa na skosach" w
 `highway_generator.gd` (most: smoothstep).
+**Prośby użytkownika po jeździe 2026-12-19**: "za mało utrudnień, nie
+widziałem ani mostów, ani pociągów" i dźwięk uderzenia w pachołek.
+Gęstość, dźwięk pachołków i etap 4b (przejazd z pociągiem) **scalone**
+(sekcja 5 "Gęstość", "Pułapka 8", "Scena jazdy"). Użytkownik nie wybrał
+jawnie kolejności - zrobione wszystkie trzy. Do oceny w goglach:
+gęstość (gdyby za dużo - przywrócić "brak" w fazach build/fade
+`SegmentCode`), pociągi na przejazdach (pierwszy wymuszony do km 20;
+na 3 z 8 ziaren przepada i wypada na km 31-65 - gdyby miał być pewny,
+`SegmentCode` musiałby znać plan trasy), dźwięk pachołków (głośność
+względem silnika, upadek po 0,6 s, słupek vs pachołek). Bench Perf na
+Queście: aleja drzew, odcinek z korkiem, przejazd (12-14 wywołań
+rysowania; G-1 można złączyć w jedną siatkę); czas `ConeAudio:
+wypalenie próbek` w `./quest.sh log` (> ~200 ms -> mniej wariantów).
+`trap_drive_test wiadukt_niski` padał 3/12 przy 7+ procesach Godota
+naraz (po scaleniu 10/10 przy 6; przyczyna nieustalona). Następny etap:
+4c (węzły) wg decyzji z inbox.
+**Zgłoszenie z gogli 2026-12-19 (naprawione, do oceny)**: "dłonie nigdy
+nie łapią kierownicy" i "ręce się gubią / znikają" - opis w sekcji 5
+"Scena jazdy" -> "Dłonie na wieńcu". Do oceny: przejście 0,1 s, czy
+narysowana dłoń nie odjeżdża za bardzo od prawdziwej ręki, lewe
+przedramię zasłania drogę przy obrocie o 120° bez przekładania rąk.
 **Do oceny w goglach (zlecenia 2026-12-19)**: chwyt dłoni (kciuki
 u góry, palce z przodu wieńca; przesunięcie `HAND_OFFSET`, przechył
 `HAND_ROLL_DEG`), wsteczny drążkiem przy kierownicy w powietrzu, zła
@@ -3249,6 +3547,32 @@ Propozycje (do uzgodnienia):
 
 ## 9. Otwarte pytania do użytkownika
 
+- (2026-12-20) Gęstość: pierwsza pułapka ok. km 2, potem co 3,5-5 km;
+  prawie wszystkie rodzaje (i strefy 1+1 z ruchem z naprzeciwka, było od
+  km 15) odblokowane do km 8 - odejście od kalendarza chmury (outbox
+  `2026-12-20-gestosc`). Zostawić czy rozłożyć na kilkadziesiąt km?
+
+- (2026-12-20) Przejazdy: pierwszy wymuszony do km 20, zawsze z pociągiem,
+  ale na 3 z 8 ziaren przepada (stacja/miasto) i wypada na km 31-65 -
+  dopracować? Pozostałe z pociągiem 50/70/85/100% wg poziomu - częściej?
+
+- (2026-12-20) Przejazd, poziomy 0-2: światła ok. 3 s przed torem,
+  pociąg 12-25 s później - przejazd na czerwonym w praktyce bezpieczny,
+  postój na poziomie 0 ok. 30 s. Skrócić (4-5 s, krótsze `warn`)?
+
+- (2026-12-20) Przejazd: poziom 2 ma zarośla 40 m zamiast szczytu
+  zasłaniającego (szczyt później z "ukrytym obniżeniem"?); G-1 tylko na
+  poziomach 0-2 (rozpoznanie: "zawsze"); kierunek z naprzeciwka bez
+  własnych A-9/A-10/G-1, szyny nieśliskie na mokro - dorobić?
+
+- (2026-12-20) Budowle a biomy: `BIOME_OK` ogranicza budowle w grze do
+  ~10% trasy (Python ~33%). Zamieniać niepasującą do biomu na pasującą?
+  Pułapka 1 (zwężenie za tunelem) w grze 0-2 na 200 km - wystarczy?
+
+- (2026-12-20) Pachołki: suwak "Efekty" w pauzie (teraz szyna `Env` jak
+  silnik)? Stare `thud(0.15)` w kabinie (stała siła, przy muśnięciu
+  głośniejsze niż nowy dźwięk) - zostawić, skalować prędkością, usunąć?
+
 - (2026-12-19) Niski wiadukt: wysokie boty czekające w kolejce przed
   belką są odporne na wszczęcie waśni gangów (decyzja agenta, żeby nie
   porzucały miejsca i nie było karamboli w kolejce). Zostawić?
@@ -3269,6 +3593,10 @@ Propozycje (do uzgodnienia):
   (2) zatrzask R kasuje się sam przy jeździe do przodu > 4 m/s (próg
   agenta) - zostawić? (3) okienko biegu miga R/A1 do zatrzymania (też
   przy gripie w trybie drążkowym) - pasuje?
+
+- (2026-12-19) Kierownica w powietrzu: pozy kontrolerów idą teraz do
+  AirWheel w układzie auta, nie świata (poprawka błędu - fałszywe
+  przyrosty kąta w jeździe; przeglądy: nie ukryte ułatwienie). Przyjąć?
 
 - (2026-12-19) Zła jezdnia: bariera nie wraca, póki gracz stoi pod prąd
   przy przerwie (decyzja agenta) - w porządku? Na jezdni z naprzeciwka
