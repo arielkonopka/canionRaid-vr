@@ -467,6 +467,11 @@ func _jam_lanes(d: float) -> int:
 
 ## Auto do korka; awaryjne tylko z tr.hazards (poziom 3 - bez nich).
 func _jam_add(b: StuntCar, tr: Dictionary, rear: bool) -> void:
+	# Auto jest najwyżej w jednym korku (wpis z poprzedniego - np. auto
+	# z puli użyte ponownie - migałby awaryjnymi starego korka).
+	for i in range(_jam.size() - 1, -1, -1):
+		if _jam[i]["b"] == b:
+			_jam.remove_at(i)
 	_jam.append({"b": b, "tr": tr, "hazard": rear and bool(tr["hazards"])})
 	var k := int(tr["k"])
 	_jam_tr[k] = tr

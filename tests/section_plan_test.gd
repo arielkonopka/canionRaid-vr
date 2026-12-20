@@ -32,8 +32,10 @@ func _initialize() -> void:
 ## Ziarno 777 bez planu: strefy, pasy i elementy jak w Pythonie.
 func _python_twin() -> void:
 	var sp := SectionPlan.new(SegmentCode.new(777))
-	var expect := [[36, 4, 43200.0, 45300.0], [62, 6, 75000.0, 75600.0], [64, 4, 77400.0, 80100.0],
-			[68, 4, 81900.0, 83400.0], [73, 2, 88200.0, 89100.0], [74, 6, 89600.0, 90900.0]]
+	# Gęstość 2026-12-19: pułapki 1 i 9 wymuszają zwężenie / 1+1 od km 8 / 15
+	# (wcześniej pierwsza strefa na 43,2 km).
+	var expect := [[9, 7, 11700.0, 12600.0], [14, 4, 16800.0, 19500.0], [19, 4, 22800.0, 24900.0],
+			[22, 4, 26400.0, 28800.0], [29, 7, 35700.0, 36300.0], [31, 4, 37200.0, 39300.0]]
 	var zs := sp.zones(0.0, 100000.0)
 	for i in expect.size():
 		var e: Array = expect[i]
@@ -45,21 +47,21 @@ func _python_twin() -> void:
 				or absf(float(z["start"]) - float(e[2])) > 0.01 or absf(float(z["end"]) - float(e[3])) > 0.01:
 			_fail("strefa %d: %s, Python %s" % [i, z, e])
 	var n := sp.items(0.0, 100000.0).size()
-	# 340 od etapu 4a krok 2: pułapka 13 skraca skos robót (mniej pachołków).
-	if n != 340:
-		_fail("elementów do 100 km: %d, Python 340" % n)
+	# 596 od gęstości 2026-12-19 (było 340; więcej stref).
+	if n != 596:
+		_fail("elementów do 100 km: %d, Python 596" % n)
 	var l := sp.lanes_at(44000.0)
 	if not (_same(l["fwd"], [1.75]) and _same(l["onc"], [-1.75]) and is_equal_approx(float(l["width"]), 8.0)
 			and bool(l["single"]) and bool(l["other_closed"])):
 		_fail("1+1 na 44 km: %s" % l)
-	l = sp.lanes_at(75300.0)
+	l = sp.lanes_at(54000.0)
 	if not (_same(l["fwd"], [0.75]) and _same(l["onc"], [-3.0])):
-		_fail("roboty na 75,3 km: %s" % l)
-	if sp.limit_at(75300.0) != 80.0 or sp.limit_at(74700.0) != 100.0 or sp.limit_at(74500.0) != 140.0:
+		_fail("roboty na 54 km: %s" % l)
+	if sp.limit_at(54000.0) != 80.0 or sp.limit_at(53300.0) != 100.0 or sp.limit_at(53100.0) != 140.0:
 		_fail("stopniowanie ograniczenia przed robotami")
 	var marks := sp.limit_marks(0.0, 100000.0)
-	if marks.size() != 18 or absf(float(marks[0][0]) - 42800.0) > 0.01 or float(marks[0][1]) != 100.0:
-		_fail("znaczniki ograniczeń: %d, pierwszy %s (Python 18, [42800, 100])" % [marks.size(), marks[0] if marks.size() > 0 else []])
+	if marks.size() != 48 or absf(float(marks[0][0]) - 11300.0) > 0.01 or float(marks[0][1]) != 100.0:
+		_fail("znaczniki ograniczeń: %d, pierwszy %s (Python 48, [11300, 100])" % [marks.size(), marks[0] if marks.size() > 0 else []])
 
 
 func _same(a: Array, b: Array) -> bool:

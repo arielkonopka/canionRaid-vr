@@ -10,7 +10,7 @@ tests/segment_code_test.gd). Pogody tu nie ma (heavy_rain = None).
 import sys
 
 SEG_LEN = 1200.0
-FIRST_CALM = 3            # pierwsze odcinki bez urozmaiceń
+FIRST_CALM = 1            # pierwszy odcinek (1,2 km) bez urozmaiceń
 GROUP_MIN, GROUP_MAX = 3, 5
 COST_MAX = 4
 SAME_STRUCT_GAP = 4       # ta sama budowla nie częściej niż co tyle odcinków
@@ -23,15 +23,18 @@ PHASES = {3: [BUILD, PEAK, REST], 4: [BUILD, BUILD, PEAK, REST],
           5: [BUILD, BUILD, PEAK, FADE, REST]}
 EVENTS_BY_PHASE = {BUILD: [0, 1, 7], PEAK: [2, 3, 4, 5, 6], FADE: [0, 1, 4], REST: [0]}
 
-# Kalendarz pierwszych wystąpień [km]
-UNLOCK_STRUCT = {0: 0, 1: 5, 4: 10, 2: 20, 3: 30, 6: 40, 5: 50, 7: 60}
+# Kalendarz pierwszych wystąpień [km]. Budowle i pułapki od pierwszych km
+# (jazda użytkownika 2026-12-19: "za mało utrudnień"); trudność rośnie dalej
+# przez trap_level. Węzły 2-5 (etap 4c) jeszcze nie istnieją - poza
+# kalendarzem (1000 km), żeby nie zabierały losowań.
+UNLOCK_STRUCT = {0: 0, 2: 1, 1: 1, 3: 2, 4: 3, 6: 5, 5: 8, 7: 60}
 UNLOCK_SECTION = {0: 0, 7: 8, 4: 15, 6: 25, 3: 35, 5: 45, 1: 10, 2: 60}
-UNLOCK_TRAP = {15: 0, 0: 5, 12: 8, 6: 12, 4: 16, 1: 20, 3: 25, 5: 30, 7: 35,
-               10: 40, 9: 45, 11: 50, 13: 55, 2: 60, 8: 70, 14: 120}
+UNLOCK_TRAP = {15: 0, 0: 1, 12: 1, 7: 3, 10: 4, 6: 5, 11: 6, 1: 8, 9: 15, 8: 15,
+               13: 25, 14: 120, 4: 1000, 3: 1000, 5: 1000, 2: 1000}
 UNLOCK_EVENT = {0: 0, 1: 3, 4: 6, 2: 12, 5: 18, 3: 24, 7: 30, 6: 40}
 
 # Pułapka wymaga budowli albo przekroju (rytm najpierw, geometria potem).
-TRAP_STRUCT = {1: 1, 7: 3, 10: 2, 11: 6}
+TRAP_STRUCT = {1: 1, 6: 4, 7: 3, 10: 2, 11: 6}
 TRAP_SECTION = {8: 4, 13: 6, 9: 4}
 
 COST_STRUCT = {0: 0, 1: 1, 2: 2, 3: 1, 4: 0, 5: 1, 6: 1, 7: 2}
@@ -100,16 +103,34 @@ class SegmentCode:
         event = allowed[self.h(k, 1) % len(allowed)]
         ev_level = min(self.h(k, 2) % 4, 1 + int(km // 60))
 
-        # 2. Pułapka z fazy.
+        # 2. Pułapka z fazy: poza odpoczynkiem zawsze jakaś. "Brak" albo
+        # rodzaj niemożliwy tutaj (kalendarz, znak kłamie za często, jego
+        # budowla w ostatnich odcinkach, za długo wąsko) - drugie losowanie
+        # z możliwych (gęstość 2026-12-19; wcześniej takie przepadały).
+        recent = [c["structure"] for c in self.codes[max(0, k - SAME_STRUCT_GAP + 1):k]]
+        narrow_run = 0
+        for c in reversed(self.codes[max(0, k - NARROW_MAX):k]):
+            if c["section"] in NARROW:
+                narrow_run += 1
+            else:
+                break
+
+        def possible(t):
+            if UNLOCK_TRAP[t] > km:
+                return False
+            if t == 14 and any(c["trap"] == 14 for c in self.codes[max(0, k - LIE_GAP):k]):
+                return False
+            if TRAP_STRUCT.get(t, -1) in recent:
+                return False
+            return not ((TRAP_SECTION.get(t, -1) in NARROW or t == 1) and narrow_run >= NARROW_MAX - 1)
+
         trap = 15
         if ph != REST and k >= FIRST_CALM:
             raw = self.h(k, 3) % 16
-            if ph == PEAK and raw == 15:
-                raw = self.h(k, 4) % 15
-            if UNLOCK_TRAP[raw] <= km:
-                trap = raw
-            if trap == 14 and any(c["trap"] == 14 for c in self.codes[max(0, k - LIE_GAP):k]):
-                trap = 15
+            if raw == 15 or not possible(raw):
+                cand = [t for t in range(15) if possible(t)]
+                raw = cand[self.h(k, 4) % len(cand)] if cand else 15
+            trap = raw
         lvl_max = 3 if km >= 100 else (2 if km >= 30 else 1)
         trap_level = min(self.h(k, 5) % 4, lvl_max)
         if ph in (BUILD, FADE):
@@ -118,7 +139,10 @@ class SegmentCode:
 
         # 3. Budowla i przekrój - surowe, potem dopasowane do pułapki.
         struct = self.h(k, 7) % 8
-        if UNLOCK_STRUCT[struct] > km or k < FIRST_CALM:
+        if UNLOCK_STRUCT[struct] > km:
+            unl = [b for b in range(1, 8) if UNLOCK_STRUCT[b] <= km]
+            struct = unl[self.h(k, 15) % len(unl)] if unl else 0
+        if k < FIRST_CALM:
             struct = 0
         section = self.h(k, 8) % 8
         if UNLOCK_SECTION[section] > km or k < FIRST_CALM:
@@ -142,6 +166,9 @@ class SegmentCode:
         if trap == 1:
             section = 7                       # zwężenie za tunelem
             trap_at = 3
+        if trap in (0, 14):
+            struct = 0                        # łuk po długiej prostej: bez budowli
+            section = 0                       # i przekroju w swoim odcinku
 
         # 4. Gramatyka sąsiedztwa.
         if struct != 0:
@@ -151,12 +178,6 @@ class SegmentCode:
                 if trap in TRAP_STRUCT:
                     trap = 15
                 struct = 0
-        narrow_run = 0
-        for c in reversed(self.codes[max(0, k - NARROW_MAX):k]):
-            if c["section"] in NARROW:
-                narrow_run += 1
-            else:
-                break
         if section in NARROW and narrow_run >= NARROW_MAX - 1:
             if trap in TRAP_SECTION or trap == 1:
                 trap = 15
@@ -187,13 +208,24 @@ class SegmentCode:
             ev_level = 0
         seg = dict(k=k, phase=ph, structure=struct, s_len=self.h(k, 9) % 4,
                    s_param=self.h(k, 10) % 8, section=section,
-                   change_at=self.h(k, 11) % 4 if trap != 1 else 3,
+                   change_at=change_at(self.h(k, 11) % 4, trap),
                    variant=self.h(k, 12) % 8, trap=trap, trap_at=trap_at,
                    trap_level=trap_level, event=event, ev_level=ev_level,
                    accent=self.h(k, 13) % 8)
         seg["cost"] = cost(struct, event, d_mid)
         seg["code"] = pack(seg)
         return seg
+
+
+def change_at(raw, trap):
+    """Zwężenie za tunelem (1) na końcu odcinka; pułapka na 1+1 (9, 8) od
+    początku odcinka - strefa 1+1 potrzebuje ~1,32 km (BODY_MIN 900 m
+    + skosy), a z odcinka zaczętego w połowie zostaje za mało (przepadała)."""
+    if trap == 1:
+        return 3
+    if TRAP_SECTION.get(trap) == 4:
+        return 0
+    return raw
 
 
 def pack(s):

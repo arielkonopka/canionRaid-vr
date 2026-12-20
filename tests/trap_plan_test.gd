@@ -35,10 +35,11 @@ func _initialize() -> void:
 func _python_twin() -> void:
 	var code := SegmentCode.new(777)
 	var tp := TrapPlan.new(code, StructurePlan.new(code), SectionPlan.new(code))
-	# k 26 (pułapka 6) zniknęła po przeglądzie PR #114: brała podjazd
-	# z sąsiedniego odcinka.
-	var expect := [[11, 12, 1, 13950.0], [12, 0, 1, 14850.0], [48, 12, 0, 57750.0],
-			[49, 11, 1, 59000.0], [51, 10, 1, 61400.0], [58, 11, 1, 69800.0]]
+	# Gęstość 2026-12-19 (kalendarz od km 1, pułapka poza odpoczynkiem
+	# zawsze i z możliwych, łuk/plama w pierwszej wolnej ćwiartce, 6 z podjazdem
+	# z k): wcześniej pierwsza pułapka była w k 11 (13,95 km), następna w k 48.
+	var expect := [[1, 0, 0, 1950.0], [2, 12, 1, 3150.0], [4, 0, 1, 5250.0],
+			[5, 10, 0, 6200.0], [7, 12, 0, 8550.0], [8, 7, 0, 9800.0]]
 	var trs := tp.traps(0.0, 150000.0)
 	for i in expect.size():
 		var e: Array = expect[i]
@@ -49,27 +50,26 @@ func _python_twin() -> void:
 		if int(tr["k"]) != int(e[0]) or int(tr["trap"]) != int(e[1]) or int(tr["level"]) != int(e[2]) \
 				or absf(float(tr["d"]) - float(e[3])) > 0.01:
 			_fail("pułapka %d: %s, Python %s" % [i, tr, e])
-	if trs.size() > 1 and (absf(float(trs[1]["r_end"]) - 245.0) > 0.01 or int(trs[1]["dir"]) != -1):
-		_fail("łuk k 12: %s" % trs[1])
-	# 318 (było 319): wąski most (10) przepada, gdy skos wpada w strefę
-	# przekroju.
-	if tp.items(0.0, 150000.0).size() != 318:
-		_fail("elementów do 150 km: %d, Python 318" % tp.items(0.0, 150000.0).size())
-	# Znak wąskiego mostu k 51 przed skosem (184,9 m), nie przed pomostem;
+	if trs.size() > 2 and (absf(float(trs[2]["r_end"]) - 245.0) > 0.01 or int(trs[2]["dir"]) != -1):
+		_fail("łuk k 4: %s" % trs[2])
+	# 1827 od gęstości 2026-12-19 (było 318; większość to drzewa pułapki 9).
+	if tp.items(0.0, 150000.0).size() != 1827:
+		_fail("elementów do 150 km: %d, Python 1827" % tp.items(0.0, 150000.0).size())
+	# Znak wąskiego mostu k 5 przed skosem (163,1 m), nie przed pomostem;
 	# zapytanie o sam odcinek ze znakiem też go zwraca (traps: skos w "near").
-	var ns := tp.items(61000.0, 61100.0)
-	if ns.size() != 1 or String(ns[0]["kind"]) != "A-12c" or absf(float(ns[0]["d"]) - 61065.1025) > 0.01:
-		_fail("znak A-12c k 51: %s, Python 61065.1025" % [ns])
-	if absf(tp.gust(59350.0, 3.0) - (-1.89213)) > 0.001:
-		_fail("poryw k 49: %f, Python -1.89213" % tp.gust(59350.0, 3.0))
+	var ns := tp.items(5700.0, 5800.0)
+	if ns.size() != 1 or String(ns[0]["kind"]) != "A-12c" or absf(float(ns[0]["d"]) - 5736.8552) > 0.01:
+		_fail("znak A-12c k 5: %s, Python 5736.8552" % [ns])
+	if absf(tp.gust(54400.0, 3.0) - (-6.44506)) > 0.001:
+		_fail("poryw k 45: %f, Python -6.44506" % tp.gust(54400.0, 3.0))
 	# Skreślony przez generator (kurs na trasie) - bez znaku i tablic U-3.
 	var n_before := tp.items(0.0, 150000.0).size()
-	tp.drop(12)
-	if not tp.trap(12).is_empty() or tp.items(0.0, 150000.0).size() != n_before - 7:
-		_fail("skreślony łuk k 12 dalej ma elementy: %d -> %d" % [n_before, tp.items(0.0, 150000.0).size()])
-	var s := tp.surface_at(13955.0)
-	if String(s.get("kind", "")) != "ruts" or absf(float(s.get("grip", 0.0)) - 0.75) > 0.001:
-		_fail("plama k 11: %s" % s)
+	tp.drop(4)
+	if not tp.trap(4).is_empty() or tp.items(0.0, 150000.0).size() != n_before - 7:
+		_fail("skreślony łuk k 4 dalej ma elementy: %d -> %d" % [n_before, tp.items(0.0, 150000.0).size()])
+	var s := tp.surface_at(3155.0)
+	if String(s.get("kind", "")) != "oil" or absf(float(s.get("grip", 0.0)) - 0.75) > 0.001:
+		_fail("plama k 2: %s" % s)
 
 
 func _invariants(tp: TrapPlan, d1: float, label: String) -> void:
@@ -93,6 +93,16 @@ func _invariants(tp: TrapPlan, d1: float, label: String) -> void:
 		if (t == 0 or t == 14) and tp.structures.plan != null \
 				and not tp.structures.plan.cities_between(float(tr["d"]) - TrapPlan.STRAIGHT_BEFORE, float(tr["d"]) + 550.0).is_empty():
 			_fail("%s: łuk pułapki w mieście %s" % [label, tr])
+		# Z planem (sections.structures): zwężenie za tunelem tylko ze strefą
+		# zwężenia tej pułapki (trasa 32: stacja kasowała strefę, został znak).
+		if t == 1 and tp.sections.structures != null:
+			var sz := tp.sections.zone(k)
+			if sz.is_empty() or int(sz.get("trap", -1)) != 1:
+				_fail("%s: zwężenie za tunelem bez strefy %s" % [label, tr])
+		# Plama nie w mieście ani w stopniowaniu przed nim (przegląd gęstości).
+		if t == 12 and tp.structures.plan != null \
+				and tp._slow_zone(float(tr["d"]) - TrapPlan.sign_dist(int(tr["level"])), float(tr["end"])):
+			_fail("%s: plama w strefie miasta %s" % [label, tr])
 		var need := {1: 1, 7: 3, 10: 2, 11: 6}
 		if need.has(t):
 			var ok := false

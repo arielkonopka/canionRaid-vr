@@ -32,10 +32,11 @@ func _initialize() -> void:
 	quit(0 if errors == 0 else 1)
 
 
-## Ziarno 777, odcinki 0-11: kody z Pythona (bez pogody).
+## Ziarno 777, odcinki 0-11: kody z Pythona (bez pogody). Od gęstości
+## 2026-12-19 (FIRST_CALM 1, kalendarz od km 1) urozmaicenia już od k 1.
 func _python_twin() -> void:
-	var expect := [0xA00FA840, 0x602FC8A8, 0x202FA000, 0x403FB058, 0xA01F00E0, 0xCC0FC808,
-			0xE03F60F8, 0x690F9890, 0x202F3810, 0xEC3FA0B0, 0x803F70E0, 0xA06C58D0]
+	var expect := [0xA00FA840, 0x6020C8A8, 0x206CA001, 0x403FB058, 0xA05000E0, 0xCC0AC80A,
+			0xE03F60F8, 0x690C9895, 0x20273813, 0xEC71BFB1, 0x803F70E6, 0xA06C58D0]
 	var sc := SegmentCode.new(777)
 	for k in expect.size():
 		var c := int(sc.segment(k)["code"])

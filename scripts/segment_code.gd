@@ -35,7 +35,7 @@ class_name SegmentCode
 ##   5. koszt na Queście: odcinek + poprzedni <= COST_MAX (ulewa kosztuje).
 
 const SEG_LEN := 1200.0
-const FIRST_CALM := 3
+const FIRST_CALM := 1
 const GROUP_MIN := 3
 const GROUP_MAX := 5
 const COST_MAX := 4
@@ -66,15 +66,22 @@ const PHASES := {3: ["build", "peak", "rest"], 4: ["build", "build", "peak", "re
 		5: ["build", "build", "peak", "fade", "rest"]}
 const EVENTS_BY_PHASE := {"build": [0, 1, 7], "peak": [2, 3, 4, 5, 6], "fade": [0, 1, 4], "rest": [0]}
 
-## Kalendarz pierwszych wystąpień [km].
-const UNLOCK_STRUCT := {0: 0, 1: 5, 4: 10, 2: 20, 3: 30, 6: 40, 5: 50, 7: 60}
+## Kalendarz pierwszych wystąpień [km]. Budowle i pułapki ściśnięte do
+## pierwszych kilometrów (jazda użytkownika 2026-12-19: "za mało utrudnień,
+## nie widziałem ani mostów, ani pociągów" - pierwsza pułapka była na km 14,
+## most na km 22). Trudność dalej rośnie z dystansem przez trap_level
+## (do km 30 najwyżej 1, do km 100 najwyżej 2). Węzły 2-5 (etap 4c) jeszcze
+## nie istnieją - do ich zrobienia poza kalendarzem (1000 km), żeby nie
+## zabierały losowań; 4c wpisze tu km.
+const UNLOCK_STRUCT := {0: 0, 2: 1, 1: 1, 3: 2, 4: 3, 6: 5, 5: 8, 7: 60}
 const UNLOCK_SECTION := {0: 0, 7: 8, 4: 15, 6: 25, 3: 35, 5: 45, 1: 10, 2: 60}
-const UNLOCK_TRAP := {15: 0, 0: 5, 12: 8, 6: 12, 4: 16, 1: 20, 3: 25, 5: 30, 7: 35,
-		10: 40, 9: 45, 11: 50, 13: 55, 2: 60, 8: 70, 14: 120}
+const UNLOCK_TRAP := {15: 0, 0: 1, 12: 1, 7: 3, 10: 4, 6: 5, 11: 6, 1: 8, 9: 15, 8: 15,
+		13: 25, 14: 120, 4: 1000, 3: 1000, 5: 1000, 2: 1000}
 const UNLOCK_EVENT := {0: 0, 1: 3, 4: 6, 2: 12, 5: 18, 3: 24, 7: 30, 6: 40}
 
-## Pułapka wymaga budowli albo przekroju.
-const TRAP_STRUCT := {1: 1, 7: 3, 10: 2, 11: 6}
+## Pułapka wymaga budowli albo przekroju (6: korek za szczytem podjazdu
+## z tego samego odcinka).
+const TRAP_STRUCT := {1: 1, 6: 4, 7: 3, 10: 2, 11: 6}
 const TRAP_SECTION := {8: 4, 13: 6, 9: 4}
 
 const COST_STRUCT := {0: 0, 1: 1, 2: 2, 3: 1, 4: 0, 5: 1, 6: 1, 7: 2}
@@ -154,6 +161,24 @@ func _cost(st: int, ev: int, d: float) -> int:
 	return c
 
 
+## Czy pułapka t może być w odcinku k (przed policzeniem k; poprzednie są
+## w _codes): kalendarz, znak kłamie najwyżej raz na LIE_GAP, budowla pułapki
+## nie powtórzona w SAME_STRUCT_GAP, wąski przekrój nie za długo.
+func _possible(t: int, k: int, km: float, narrow_run: int) -> bool:
+	if UNLOCK_TRAP[t] > km:
+		return false
+	if t == TRAP_LIE:
+		for j in range(maxi(0, k - LIE_GAP), k):
+			if int(_codes[j]["trap"]) == TRAP_LIE:
+				return false
+	if TRAP_STRUCT.has(t):
+		for j in range(maxi(0, k - SAME_STRUCT_GAP + 1), k):
+			if int(_codes[j]["structure"]) == int(TRAP_STRUCT[t]):
+				return false
+	var narrow: bool = int(TRAP_SECTION.get(t, -1)) in NARROW or t == 1
+	return not (narrow and narrow_run >= NARROW_MAX - 1)
+
+
 func _make(k: int) -> Dictionary:
 	var km := k * SEG_LEN / 1000.0
 	var ph := phase(k)
@@ -169,19 +194,28 @@ func _make(k: int) -> Dictionary:
 	var event: int = allowed[_h(k, 1) % allowed.size()]
 	var ev_level := mini(_h(k, 2) % 4, 1 + int(km / 60.0))
 
-	# 2. Pułapka z fazy.
+	# 2. Pułapka z fazy: poza odpoczynkiem zawsze jakaś. "Brak" albo rodzaj
+	# niemożliwy tutaj (kalendarz, znak kłamie za często, jego budowla
+	# w ostatnich odcinkach, za długo wąsko) - drugie losowanie z możliwych
+	# (gęstość 2026-12-19; wcześniej takie przepadały).
+	var narrow_run := 0
+	var j2 := k - 1
+	while j2 >= maxi(0, k - NARROW_MAX):
+		if int(_codes[j2]["section"]) in NARROW:
+			narrow_run += 1
+			j2 -= 1
+		else:
+			break
 	var trap := TRAP_NONE
 	if ph != REST and k >= FIRST_CALM:
 		var raw := _h(k, 3) % 16
-		if ph == PEAK and raw == TRAP_NONE:
-			raw = _h(k, 4) % 15
-		if UNLOCK_TRAP[raw] <= km:
-			trap = raw
-		if trap == TRAP_LIE:
-			for j in range(maxi(0, k - LIE_GAP), k):
-				if int(_codes[j]["trap"]) == TRAP_LIE:
-					trap = TRAP_NONE
-					break
+		if raw == TRAP_NONE or not _possible(raw, k, km, narrow_run):
+			var cand: Array[int] = []
+			for t in TRAP_NONE:
+				if _possible(t, k, km, narrow_run):
+					cand.append(t)
+			raw = cand[_h(k, 4) % cand.size()] if not cand.is_empty() else TRAP_NONE
+		trap = raw
 	var lvl_max := 3 if km >= 100.0 else (2 if km >= 30.0 else 1)
 	var trap_level := mini(_h(k, 5) % 4, lvl_max)
 	if ph == BUILD or ph == FADE:
@@ -190,7 +224,14 @@ func _make(k: int) -> Dictionary:
 
 	# 3. Budowla i przekrój - surowe, potem dopasowane do pułapki.
 	var structure := _h(k, 7) % 8
-	if UNLOCK_STRUCT[structure] > km or k < FIRST_CALM:
+	if UNLOCK_STRUCT[structure] > km:
+		# Spoza kalendarza - drugie losowanie z odblokowanych (bez nasypu).
+		var unl_s: Array[int] = []
+		for b in range(1, 8):
+			if UNLOCK_STRUCT[b] <= km:
+				unl_s.append(b)
+		structure = unl_s[_h(k, 15) % unl_s.size()] if not unl_s.is_empty() else 0
+	if k < FIRST_CALM:
 		structure = 0
 	var section := _h(k, 8) % 8
 	if UNLOCK_SECTION[section] > km or k < FIRST_CALM:
@@ -214,6 +255,10 @@ func _make(k: int) -> Dictionary:
 	if trap == 1:
 		section = 7
 		trap_at = 3
+	if trap == 0 or trap == TRAP_LIE:
+		# Łuk po długiej prostej: bez budowli i przekroju w swoim odcinku.
+		structure = 0
+		section = 0
 
 	# 4. Gramatyka sąsiedztwa.
 	if structure != 0:
@@ -226,14 +271,6 @@ func _make(k: int) -> Dictionary:
 			if TRAP_STRUCT.has(trap):
 				trap = TRAP_NONE
 			structure = 0
-	var narrow_run := 0
-	var j2 := k - 1
-	while j2 >= maxi(0, k - NARROW_MAX):
-		if int(_codes[j2]["section"]) in NARROW:
-			narrow_run += 1
-			j2 -= 1
-		else:
-			break
 	if section in NARROW and narrow_run >= NARROW_MAX - 1:
 		if TRAP_SECTION.has(trap) or trap == 1:
 			trap = TRAP_NONE
@@ -259,13 +296,24 @@ func _make(k: int) -> Dictionary:
 		ev_level = 0
 	var s := {"k": k, "phase": ph, "structure": structure, "s_len": _h(k, 9) % 4,
 			"s_param": _h(k, 10) % 8, "section": section,
-			"change_at": _h(k, 11) % 4 if trap != 1 else 3,
+			"change_at": _change_at(_h(k, 11) % 4, trap),
 			"variant": _h(k, 12) % 8, "trap": trap, "trap_at": trap_at,
 			"trap_level": trap_level, "event": event, "ev_level": ev_level,
 			"accent": _h(k, 13) % 8}
 	s["cost"] = _cost(structure, event, d_mid)
 	s["code"] = pack(s)
 	return s
+
+
+## Zwężenie za tunelem (1) na końcu odcinka; pułapka na 1+1 (9, 8) od
+## początku odcinka - strefa 1+1 potrzebuje ~1,32 km (BODY_MIN 900 m
+## + skosy), a z odcinka zaczętego w połowie zostawało za mało (przepadała).
+static func _change_at(raw: int, trap: int) -> int:
+	if trap == 1:
+		return 3
+	if int(TRAP_SECTION.get(trap, -1)) == 4:
+		return 0
+	return raw
 
 
 static func pack(s: Dictionary) -> int:

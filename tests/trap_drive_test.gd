@@ -4,24 +4,32 @@ extends SceneTree
 ## geometrię, znaki i nawierzchnię w scenie.
 ##   godot --headless --xr-mode off -s res://tests/trap_drive_test.gd -- luk </dev/null
 ##   (z oknem i katalogiem: zrzuty)  ... -- luk /katalog
-## Rodzaje: luk (0, trasa 18), plama (12, trasa 74), zw_tunel (1),
-## roboty (13), drzewa (9), korek (6, za szczytem; autopilot przenika przez
-## auta - sprawdza obecność, miejsce i światła korka, nie hamowanie),
-## wiadukt_niski (7, trasa 109: 39,8 km, poziom 2),
-## most_waski (10, trasa 258, 41 km, poziom 1),
-## wiatr (11, trasa 159: estakada 54,2 km, poziom 2), luk140 (0 poziom 3,
-## trasa 1203 od km 98, łuk w km 106,95: drugi przejazd ze spec - fizycznie
+## Rodzaje: luk (0, trasa 18: 1,95 km), plama (12, trasa 74: 3,45 km),
+## zw_tunel (1, trasa 34: 20,2 km), roboty (13, trasa 78: 54,2 km),
+## drzewa (9, trasa 123: 44,6 km), korek (6, trasa 288: 11,6 km, za szczytem;
+## autopilot przenika przez auta - sprawdza obecność, miejsce i światła
+## korka, nie hamowanie),
+## wiadukt_niski (7, trasa 117: 48,2 km, poziom 2),
+## most_waski (10, trasa 258: 59,0 km, poziom 1),
+## wiatr (11, trasa 128: estakada 37,4 km, poziom 2). Trasy i miejsca od
+## gęstości pułapek 2026-12-19 (wcześniej zw_tunel 35 - na 32 strefa zwężenia przepada przy stacji, wiadukt 109, wiatr
+## 159 - tam pułapka tego rodzaju zniknęła albo zmieniła poziom).
+## luk140 (0 poziom 3,
+## trasa 1203 od km 97, łuk w km 106,95: drugi przejazd ze spec - fizycznie
 ## 140 km/h przez łuk, auto ma wypaść albo się ślizgać; trasa startuje od
 ## START, bo poziom 3 jest za km 100), luk3 (ten sam łuk poziomu 3
 ## sprawdzany jak luk: kształt, znaki i bot przy limicie na R r_end - punkt 4
 ## przeglądu PR #116). Trasa 997 miała ten łuk w km 102,15 - w dużym mieście
 ## (km 100-105, 30 km/h), gdzie łuk pułapki już nie powstaje
 ## (TrapPlan._plan_busy); przypięte auto jedzie przez to miasto.
+## Start km 97 (było 98): od plamy poza miastem (przegląd gęstości
+## 2026-12-20) przy starcie z km 98 kurs na prostej przed łukiem był inny
+## i generator łuk skreślał (TrapPlan.drop) - test jechał prostą.
 
-const KINDS := {"luk": [18, 0], "plama": [74, 12], "zw_tunel": [35, 1], "roboty": [78, 13], "drzewa": [123, 9],
-		"korek": [288, 6], "wiadukt_niski": [109, 7], "most_waski": [258, 10], "wiatr": [159, 11],
+const KINDS := {"luk": [18, 0], "plama": [74, 12], "zw_tunel": [34, 1], "roboty": [78, 13], "drzewa": [123, 9],
+		"korek": [288, 6], "wiadukt_niski": [117, 7], "most_waski": [258, 10], "wiatr": [128, 11],
 		"luk140": [1203, 0], "luk3": [1203, 0]}
-const START := {"luk140": 98000.0, "luk3": 98000.0}
+const START := {"luk140": 97000.0, "luk3": 97000.0}
 
 var main
 var kind := "luk"
@@ -41,6 +49,7 @@ var straight_dev := 0.0
 var yaw_in := NAN
 var yaw_out := NAN
 var signs := {}
+var sign_list := []                # [rodzaj, d] - wszystkie znaki (słownik gubi powtórzone)
 var u3s := {}
 var mid_len := 0.0                 # długość przejściówki r -> r_end (krzywizna pośrednia)
 var last_p := NAN
@@ -777,6 +786,7 @@ func _scan_items(d0: float) -> void:
 			elif nm.begins_with("RoadSign") or n.has_meta("sign"):
 				# Drugi znak w kawałku dostaje nazwę "@Node3D@n" (powtórzona nazwa).
 				signs[String(n.get_meta("sign", ""))] = float(n.get_meta("d", 0.0))
+				sign_list.append([String(n.get_meta("sign", "")), float(n.get_meta("d", 0.0))])
 
 
 ## Korek poziomu 3 (bez awaryjnych) na tej trasie nie wypada - sprawdzenie
@@ -837,7 +847,12 @@ func _end() -> bool:
 			_check(patch_samples > 0 and patch_ok == patch_samples, "nawierzchnia plamy na całej długości (%d z %d)" % [patch_ok, patch_samples])
 			_check(patch_body, "kolizja plamy z przyczepnością %.2f" % float(tr["grip"]))
 			var sd2 := TrapPlan.sign_dist(int(tr["level"]))
-			_check(signs.has("slippery") and absf(float(signs["slippery"]) - (float(tr["d"]) - sd2)) < 5.0,
+			# Lista, nie słownik: druga plama tuż za tą (gęstość 2026-12-19,
+			# trasa 74) ma swój znak A-15 i nadpisywała klucz.
+			var sl_ok := false
+			for sg in sign_list:
+				sl_ok = sl_ok or (sg[0] == "slippery" and absf(float(sg[1]) - (float(tr["d"]) - sd2)) < 5.0)
+			_check(sl_ok,
 					"znak A-15 %.0f m przed plamą (%s)" % [sd2, str(signs)])
 		var sd3 := TrapPlan.sign_dist(int(tr["level"]))
 		var d0 := float(tr["d"])
