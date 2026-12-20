@@ -20,7 +20,7 @@ class_name TrapPlan
 ## Pułapki 4a (HANDLED): 0 łuk po prostej, 1 zwężenie za tunelem, 6 korek
 ## za szczytem, 7 niski wiadukt, 9 drzewa przy jezdni, 10 wąski most,
 ## 11 boczny wiatr, 12 zmiana nawierzchni, 13 roboty (trudniejsze),
-## 14 znak kłamie. 8 przejazd kolejowy - 4b; 2-5 węzły - 4c (tu: brak).
+## 14 znak kłamie. 4b: 8 przejazd kolejowy (na 1+1). 2-5 węzły - 4c (tu: brak).
 ## Pułapka, której budowla / przekrój nie powstały (biom, miasto, odstęp),
 ## przepada.
 
@@ -30,7 +30,7 @@ const SIGN_DIST := [300.0, 150.0, 60.0, -1.0]
 ## true = na poziomie 3 znak późno (SIGN_LATE) zamiast braku znaku.
 const SIGN_AT_3 := true
 const SIGN_LATE := 60.0
-const HANDLED := [0, 1, 6, 7, 9, 10, 11, 12, 13, 14]
+const HANDLED := [0, 1, 6, 7, 8, 9, 10, 11, 12, 13, 14]
 
 const CURVE_R := [450.0, 350.0, 280.0, 220.0]
 const CURVE_TIGHTEN := 0.7
@@ -66,8 +66,53 @@ const WINDSOCK_STEP := 300.0
 const LOOKBACK := 4
 ## Zapas gust_zone [m] (traps() widzi pułapki do 400 m przed d).
 const GUST_REACH := 350.0
+## 8 przejazd kolejowy (etap 4b; rozpoznanie outbox 2026-12-18-etap4bc,
+## decyzje inbox 2026-12-18-etap4bc-decyzje). Na drodze 1+1 (strefa 4),
+## w pełnym przekroju: XING_IN za skosem wejścia, XING_OUT przed skosem
+## wyjścia (kolejka aut z naprzeciwka), XING_FREE bez budowli wokół.
+## Ograniczenie wg poziomu (-1 = bez zmiany, 90 strefy) od XING_LIMIT_AT
+## przed torem do XING_EDGE za nim.
+const XING_LIMIT := [50.0, 70.0, -1.0, -1.0]
+const XING_LIMIT_AT := 250.0
+const XING_EDGE := 30.0
+const XING_IN := 350.0
+const XING_OUT := 200.0
+const XING_FREE := 400.0
+const XING_GAP := 1000.0
+## Garb (łuk pionowy, kosinus) [m]: odrywa auto przy limicie tylko na
+## poziomach 2-3 (decyzja: na 0-1 łagodny). 10 cm na 16 m przy 70 km/h
+## to ~3 m/s² w pionie; 20-30 cm na 8 m przy 90 km/h - kilka g.
+const XING_HUMP := [0.0, 0.10, 0.20, 0.30]
+const XING_HUMP_LEN := [0.0, 16.0, 8.0, 8.0]
+## Kąt toru do osi drogi [°] (90 = prostopadle).
+const XING_ANGLE := [90.0, 75.0, 60.0, 45.0]
+## Zapory: "full" pełne (obie strony całej jezdni), "half" półzapory
+## (tylko prawy pas każdego kierunku - da się objechać slalomem; bez
+## sztucznych blokad i punktów), "" brak.
+const XING_GATES := ["full", "half", "", ""]
+const XING_LIGHTS := [true, true, true, false]
+## Czoło pociągu na drodze tyle sekund po włączeniu świateł (poziom 3: bez
+## świateł, tylko gwizd XING_WHISTLE s przed).
+const XING_WARN := [25.0, 18.0, 12.0, 0.0]
+const XING_WHISTLE := 8.0
+## Widoczność toru: 0 otwarta, 1 budka przy torze, 2 budka i zarośla 40 m
+## od toru (szczyt przed przejazdem z rozpoznania - odłożony: zmiana
+## profilu terenu), 3 zarośla do 20 m od toru.
+const XING_BUSH := [-1.0, -1.0, 40.0, 20.0]
+## Pociąg na przejeździe w tylu % przypadków (decyzja: deterministycznie
+## z kodu odcinka), zgrany z graczem jak na wiadukcie.
+const TRAIN_P := [50, 70, 85, 100]
+## Przejazd przed SegmentCode.XING_FIRST km zawsze z pociągiem - pierwsze
+## spotkanie ma pokazać pociąg (scalenie z gęstością 2026-12-20).
+## Słupki G-1a/b/c przed przejazdem [m] (poziomy 0-2).
+const G1_AT := [150.0, 100.0, 50.0]
+## Geometria przejazdu (scena, boty): pół szerokości jezdni 1+1 w pełnym
+## przekroju, szerokość płyt przejazdu w poprzek toru, zapas linii zapór.
+const XING_HW := 4.0
+const XING_PLATE := 3.2
+const XING_GATE_GAP := 3.0
 ## Znak zapowiedzi pułapki ("" = bez znaku; 0 i 14: A-1 w prawo / A-2 w lewo).
-const SIGN := {1: "A-12", 6: "A-30", 7: "B-16", 9: "", 10: "A-12c", 11: "A-19", 12: "A-15", 13: ""}
+const SIGN := {1: "A-12", 6: "A-30", 7: "B-16", 8: "A-9", 9: "", 10: "A-12c", 11: "A-19", 12: "A-15", 13: ""}
 
 var code: SegmentCode
 var structures: StructurePlan
@@ -98,7 +143,9 @@ static func sign_dist(level: int) -> float:
 ## 1 drop_start (początek skosu zwężenia), glare; 6 queue_end (tył korka),
 ## queue_start, hazards; 7 clear; 9 end, tree_off; 10 end, lane_w,
 ## shoulder, taper (skos przed d i za end); 11 end, gust; 12 end, grip,
-## kind; 13 end, taper_k, late_arrow, ghost_lines.
+## kind; 13 end, taper_k, late_arrow, ghost_lines; 8 limit (-1 bez zmiany),
+## hump, hump_len, angle (kąt toru [°], skew +1/-1 - w którą stronę),
+## gates, lights, warn, whistle, bush, train, freight, train_dir.
 func trap(k: int) -> Dictionary:
 	if _dropped.has(k):
 		return {}
@@ -221,6 +268,52 @@ func _make(k: int) -> Dictionary:
 			tr["d"] = float(z["start"])
 			tr["end"] = float(z["end"])
 			tr["gust"] = GUST[lvl]
+		8:
+			# Strefa 1+1 zachodząca na odcinek k, tor w jej pełnym przekroju
+			# najbliżej miejsca pułapki (base); budowla w pobliżu (most,
+			# tunel) albo przejazd z odcinka wcześniej bliżej niż XING_GAP -
+			# przepada.
+			var z := {}
+			var k0 := float(k) * SEG_LEN
+			for c in sections.zones(k0, k0 + SEG_LEN):
+				if int(c["section"]) == 4 and float(c["end"]) > k0 and float(c["start"]) < k0 + SEG_LEN:
+					z = c
+			if z.is_empty():
+				return {}
+			var lo := float(z["start"]) + float(z["t_in"]) + XING_IN
+			var hi := float(z["end"]) - float(z["t_out"]) - XING_OUT
+			if lo > hi:
+				return {}
+			# Miejsce pułapki, a gdy przy nim budowla albo poprzedni przejazd -
+			# początek, koniec i środek pełnego przekroju (scalenie z gęstością
+			# 2026-12-20: z samym miejscem pułapki ~60% przejazdów przepadało).
+			var pv := _raw(k - 1) if k >= 1 else {}
+			var dx := NAN
+			for x in [clampf(base, lo, hi), lo, hi, (lo + hi) * 0.5]:
+				var free := true
+				for c in structures.zones(x - XING_FREE, x + XING_FREE):
+					if float(c["end"]) > x - XING_FREE and float(c["start"]) < x + XING_FREE:
+						free = false
+				if free and not (not pv.is_empty() and int(pv["trap"]) == 8 and x - float(pv["d"]) < XING_GAP):
+					dx = x
+					break
+			if is_nan(dx):
+				return {}
+			tr["d"] = dx
+			tr["limit"] = XING_LIMIT[lvl]
+			tr["hump"] = XING_HUMP[lvl]
+			tr["hump_len"] = XING_HUMP_LEN[lvl]
+			tr["angle"] = XING_ANGLE[lvl]
+			tr["skew"] = 1 if (v & 1) != 0 else -1
+			tr["gates"] = XING_GATES[lvl]
+			tr["lights"] = XING_LIGHTS[lvl]
+			tr["warn"] = XING_WARN[lvl]
+			tr["whistle"] = XING_WHISTLE
+			tr["bush"] = XING_BUSH[lvl]
+			tr["train"] = SegmentCode._mix(0x7A1B0A8D, int(seg["code"])) % 100 < int(TRAIN_P[lvl]) \
+					or dx < SegmentCode.XING_FIRST * 1000.0
+			tr["freight"] = (v & 2) != 0
+			tr["train_dir"] = 1 if (v & 4) != 0 else -1
 		9, 13:
 			var z := sections.zone(k)
 			if z.is_empty() or int(z["section"]) != (4 if t == 9 else 6):
@@ -331,6 +424,9 @@ func traps(d0: float, d1: float) -> Array:
 		var far := maxf(float(tr.get("end", tr["d"])), maxf(float(tr.get("queue_start", 0.0)), float(tr.get("drop_start", 0.0))))
 		# Najbliższy: skos wąskiego mostu (10) przed "d", znak przed skosem.
 		var near := float(tr["d"]) - float(tr.get("taper", 0.0))
+		if int(tr["trap"]) == 8:
+			far = float(tr["d"]) + XING_EDGE
+			near = float(tr["d"]) - XING_LIMIT_AT
 		if far >= d0 - 400.0 and near - 400.0 < d1:
 			out.append(tr)
 	return out
@@ -341,7 +437,9 @@ func traps(d0: float, d1: float) -> Array:
 ## "B-16"), "tablet_120" (tabliczka z prędkością pod znakiem), "U-3"
 ## (tablice kierujące na łuku), "clearance_bar" (belka z wysokością na
 ## pomoście), "hazard_lights" (tył korka miga), "windsock", "patch_<kind>"
-## (widoczna plama), "tree" (z kolizją). x jak SectionPlan.lanes_at.
+## (widoczna plama), "tree" (z kolizją); 8: "A-9" (z zaporami) / "A-10"
+## (bez), "A-11a" (garb), "G-1a/b/c" (słupki), "crossing" (przejazd:
+## tor, płyty, zapory, światła, krzyże G-3). x jak SectionPlan.lanes_at.
 func items(d0: float, d1: float) -> Array:
 	var out := []
 	for tr in traps(d0, d1):
@@ -363,6 +461,8 @@ func _items(tr: Dictionary) -> Array:
 	var sign := ""
 	if t == 0 or t == 14:
 		sign = "A-1" if int(tr["dir"]) > 0 else "A-2"
+	elif t == 8:
+		sign = "A-9" if String(tr["gates"]) != "" else "A-10"
 	else:
 		sign = String(SIGN.get(t, ""))
 	if t == 14:
@@ -374,6 +474,13 @@ func _items(tr: Dictionary) -> Array:
 		var at := float(tr["drop_start"]) if t == 1 else float(tr.get("queue_end", d)) - float(tr.get("taper", 0.0))
 		out.append({"d": at - sd, "x": right, "kind": sign})
 	match t:
+		8:
+			if float(tr["hump"]) > 0.0:
+				out.append({"d": d - sd - 20.0, "x": right, "kind": "A-11a"})
+			if lvl <= 2:
+				for i in G1_AT.size():
+					out.append({"d": d - float(G1_AT[i]), "x": right, "kind": "G-1" + "abc"[i]})
+			out.append({"d": d, "x": 0.0, "kind": "crossing"})
 		7:
 			out.append({"d": d, "x": 0.0, "kind": "clearance_bar"})
 		0:
@@ -469,3 +576,69 @@ func gust_zone(d: float) -> Dictionary:
 		elif d >= e and d - e < GUST_REACH and (behind.is_empty() or e > float(behind["end"])):
 			behind = tr
 	return ahead if not ahead.is_empty() else behind
+
+
+## Przejazd kolejowy (pułapka 8), na którego obszar (od XING_LIMIT_AT przed
+## do XING_EDGE za torem) wypada d, albo {}.
+func crossing_at(d: float) -> Dictionary:
+	for tr in traps(d, d + 0.001):
+		if int(tr["trap"]) == 8 and d >= float(tr["d"]) - XING_LIMIT_AT and d < float(tr["d"]) + XING_EDGE:
+			return tr
+	return {}
+
+
+## Ograniczenie przed przejazdem (pułapka 8, poziomy 0-1) albo INF.
+func limit_at(d: float) -> float:
+	var tr := crossing_at(d)
+	if tr.is_empty() or float(tr["limit"]) <= 0.0:
+		return INF
+	return float(tr["limit"])
+
+
+## Punkty, w których generator dzieli odcinki przy przejeździe: początek
+## ograniczenia, krawędzie obszaru przejazdu (garb w środku jednego odcinka
+## generatora - kawałek trasy nie kończy się na garbie) i granice garbu.
+static func crossing_marks(tr: Dictionary) -> Array:
+	var d := float(tr["d"])
+	var out := [d - XING_EDGE, d + XING_EDGE]
+	if float(tr["limit"]) > 0.0:
+		out.append(d - XING_LIMIT_AT)
+	if float(tr["hump"]) > 0.0:
+		out.append(d - float(tr["hump_len"]) * 0.5)
+		out.append(d + float(tr["hump_len"]) * 0.5)
+	out.sort()
+	return out
+
+
+## Garb przejazdu w d: {"a" (początek), "len", "h"} albo {}. Profil:
+## h * (1 - cos(2 pi u)) / 2, u = (d - a) / len (StuntTrack.sample_segments).
+func hump_at(d: float) -> Dictionary:
+	var tr := crossing_at(d)
+	if tr.is_empty() or float(tr["hump"]) <= 0.0:
+		return {}
+	var a := float(tr["d"]) - float(tr["hump_len"]) * 0.5
+	if d < a or d > a + float(tr["hump_len"]):
+		return {}
+	return {"a": a, "len": float(tr["hump_len"]), "h": float(tr["hump"])}
+
+
+## Wysokość garbu [m] w d przy znanym garbie (hump_at).
+static func hump_y(hp: Dictionary, d: float) -> float:
+	if hp.is_empty():
+		return 0.0
+	var u := clampf((d - float(hp["a"])) / float(hp["len"]), 0.0, 1.0)
+	return float(hp["h"]) * 0.5 * (1.0 - cos(TAU * u))
+
+
+## Linia zapór (i postoju aut) od osi toru wzdłuż drogi [m]: tor ukośny
+## nad jezdnią 1+1, połowa płyt i zapas XING_GATE_GAP.
+static func crossing_gate(tr: Dictionary) -> float:
+	var a := deg_to_rad(float(tr["angle"]))
+	return XING_HW * absf(cos(a) / sin(a)) + XING_PLATE * 0.5 / sin(a) + XING_GATE_GAP
+
+
+## Bez barier (prawej, środkowej i lewej) do tylu m od osi toru wzdłuż
+## drogi: bariera lewa jest ~16 m od osi naszej jezdni (< XING_EDGE).
+static func crossing_gap(tr: Dictionary) -> float:
+	var a := deg_to_rad(float(tr["angle"]))
+	return 16.5 * absf(cos(a) / sin(a)) + 4.0 / sin(a) + 2.0

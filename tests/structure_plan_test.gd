@@ -34,10 +34,12 @@ func _initialize() -> void:
 func _python_twin() -> void:
 	var sp := StructurePlan.new(SegmentCode.new(777))
 	# Gęstość 2026-12-19 (kalendarz budowli od km 1): pierwsza budowla na
-	# 2,6 km (wcześniej most na 21,8 km).
+	# 2,6 km (wcześniej most na 21,8 km). Scalenie z 4b (2026-12-20): wiadukt
+	# kolejowy k 8 przepada (k 7 ma pierwszy przejazd, SegmentCode.XING_FIRST,
+	# i dalej losowania się przesuwają), w szóstce dochodzi most k 18.
 	var expect := [[2, 1, 2600.0, 3000.0, 0.0], [5, 2, 6200.0, 6470.0, 0.0],
-			[8, 3, 9800.0, 9814.0, 0.0], [9, 1, 11000.0, 12300.0, 0.0],
-			[13, 2, 15800.0, 16320.0, 0.0], [14, 6, 17000.0, 17700.0, 0.0]]
+			[9, 1, 11000.0, 12300.0, 0.0], [13, 2, 15800.0, 16320.0, 0.0],
+			[14, 6, 17000.0, 17700.0, 0.0], [18, 2, 21800.0, 22320.0, 0.0]]
 	var zs := sp.zones(0.0, 100000.0)
 	for i in expect.size():
 		var e: Array = expect[i]
@@ -48,15 +50,19 @@ func _python_twin() -> void:
 		if int(z["k"]) != int(e[0]) or int(z["structure"]) != int(e[1]) or absf(float(z["start"]) - float(e[2])) > 0.01 \
 				or absf(float(z["end"]) - float(e[3])) > 0.01 or absf(float(z["h"]) - float(e[4])) > 0.01:
 			_fail("budowla %d: %s, Python %s" % [i, z, e])
-	for c in [[23600.0, 30.0, 0.05], [29000.0, 66.0, 0.055], [50800.0, 85.4, 0.0], [70000.0, 5.68, 0.0]]:
+	# Punkty profilu po scaleniu z 4b (2026-12-20): podjazd k 26, zjazd za
+	# tunelem k 29, most k 55 (nad rzeką), estakada k 58.
+	for c in [[32800.0, 70.0, 0.05], [38000.0, 65.6, -0.02], [66460.0, 61.4, 0.0], [70000.0, 5.68, 0.0]]:
 		if absf(sp.height_at(c[0]) - float(c[1])) > 0.01 or absf(sp.grade_at(c[0]) - float(c[2])) > 0.0005:
 			_fail("wysokość na %.0f m: %.3f / %.4f, Python %s" % [c[0], sp.height_at(c[0]), sp.grade_at(c[0]), c])
-	var g := sp.ground_at(50800.0)
-	if not bool(g["water"]) or absf(float(g["y"]) - 73.4) > 0.01:
-		_fail("rzeka pod mostem na 50,8 km: %s" % g)
-	# 166 (było 125): gęściej mosty i estakady od początku.
-	if sp.piers(0.0, 100000.0).size() != 166:
-		_fail("filarów do 100 km: %d, Python 166" % sp.piers(0.0, 100000.0).size())
+	var g := sp.ground_at(66460.0)
+	if not bool(g["water"]) or absf(float(g["y"]) - 31.4) > 0.01:
+		_fail("rzeka pod mostem na 66,46 km: %s" % g)
+	# 181 (gęstość 166, przed nią 125): scalenie z 4b - przejazd (8) bez
+	# budowli w swoim odcinku i w budżecie (COST_TRAP), 1+1 od km 8, inne
+	# losowania budowli; więcej mostów i estakad.
+	if sp.piers(0.0, 100000.0).size() != 181:
+		_fail("filarów do 100 km: %d, Python 181" % sp.piers(0.0, 100000.0).size())
 
 
 func _invariants(sp: StructurePlan, d1: float, label: String) -> void:
