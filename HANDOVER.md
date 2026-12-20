@@ -4,7 +4,7 @@ Dokument przekazania dla agenta, który nie pamięta wcześniejszych sesji.
 Ma wystarczyć, żeby od razu kontynuować pracę. Zasady utrzymywania
 dokumentu są w `CLAUDE.md`.
 
-Ostatnia aktualizacja: 2026-12-20 (etap 4b przejazd kolejowy scalony z gęstością i dźwiękiem pachołków)
+Ostatnia aktualizacja: 2026-12-20 (chwyt dłoni na wieńcu obrócony o 70°; etap 4b scalony)
 
 ---
 
@@ -2040,7 +2040,15 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   chwyt/puszczenie 0,1 s (smoothstep). Promień: `StuntCar.
   steering_rim_radius()` (sedan i auta z epoki 0,188 = `SEDAN_RIM_R`),
   concept ma wieniec w kształcie D - `steering_rim_radii()` 36 promieni
-  z siatki. Cel IK ramion = nadgarstek wyświetlanej dłoni
+  z siatki. **Obrót chwytu** `WheelHands.GRIP_TWIST_DEG` = 70° wokół
+  rurki w stronę kierowcy (zgłoszenie z gogli 2026-12-20 "nadal trochę
+  dziwnie trzyma", doprecyzowane: "wykręcona / bokiem" - przy 0° z fotela
+  widać dłoń z boku, wnętrzem do środka koła). Przy 70° widać grzbiet
+  dłoni, palce obejmują wieniec od zewnątrz i z przodu. Porównanie
+  0/45/70/90: `hands_shot.gd -- KATALOG KĄT` (siatki 2x2 w
+  `/home/c/tmp/claude01/dlonie_tw/cmp_*.png`). `wheel_hands_test`:
+  przejście przy 30 m/s do 3,8 cm (próg podniesiony 3 -> 4 cm, mały
+  zapas). Cel IK ramion = nadgarstek wyświetlanej dłoni
   (`PlayerDummy.hand_poses`, układ auta); powtórka zapisuje wyświetlane
   pozy. Sterowanie bez zmian poza układem wejścia (niżej).
   - **Przyczyna "ręce znikają"** (nie culling - sprawdzone
@@ -3136,6 +3144,11 @@ Na prośbę z jazdy („za mało utrudnień, nie widziałem ani mostów, ani poc
   - liczby testów planu przeliczone;
   - nowe trasy: zw_tunel, przejazd1, przejazd2, tunel_luk, zwężenie, cone_audio;
   - naprawione: spam „Attempted to erase an invalid … TypedArray” w `_sync_trains` po przejeździe pod wiaduktem z pociągiem (błąd od 2026-11-15, przy gęstości częstszy).
+- **2026-12-20, chwyt dłoni:** zgłoszenie z gogli "nadal trochę dziwnie
+  trzyma kierownicę" -> (pytanie) "ułożenie dłoni", "wykręcona / bokiem".
+  Chwyt obrócony o 70° wokół rurki (`GRIP_TWIST_DEG`), wybrany z zrzutów
+  0/45/70/90. `wheel_hands_test`, `air_wheel_test`,
+  `air_wheel_scene_test` OK. Do oceny w goglach (kąt łatwo zmienić).
 
 ## 8. Kolejka zadań
 

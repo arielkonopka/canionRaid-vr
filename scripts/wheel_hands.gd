@@ -33,6 +33,14 @@ var _started := false
 ## = wieniec okrągły, promień z argumentu step). Concept ma wieniec
 ## w kształcie litery D.
 var radii := PackedFloat32Array()
+## Obrót dłoni wokół rurki wieńca od chwytu "z boku" (wnętrze dłoni do
+## środka koła, kłykcie do przodu) w stronę kierowcy [stopnie].
+## Zgłoszenie z gogli 2026-12-20 "nadal trochę dziwnie trzyma kierownicę"
+## -> "wykręcona / bokiem": przy 0 z fotela widać dłoń z boku. Przy 70
+## kierowca widzi grzbiet dłoni, palce obejmują wieniec od zewnątrz
+## i z przodu (porównanie 0/45/70/90: tests/hands_shot.gd -- KATALOG KĄT).
+const GRIP_TWIST_DEG := 70.0
+var twist_deg := GRIP_TWIST_DEG
 
 
 ## ctrl: pozy kontrolerów [lewa, prawa]; grip: trzyma (ten sam próg co
@@ -77,7 +85,10 @@ func step(ctrl: Array[Transform3D], grip_l: bool, grip_r: bool, center: Vector3,
 			# Jak hands_shot na 3:00 / 9:00: prawa X = e, lewa X = -e;
 			# Z kontrolera = oś kolumny (nadgarstek do kierowcy).
 			var rad := radius if radii.is_empty() else radius_at(_phi[k])
-			_rim[k] = Transform3D(Basis(e, y, ax) if k == 1 else Basis(-e, -y, ax), center + e * rad)
+			var b := Basis(e, y, ax) if k == 1 else Basis(-e, -y, ax)
+			if twist_deg != 0.0:
+				b = Basis(y, deg_to_rad(twist_deg) * (-1.0 if k == 1 else 1.0)) * b
+			_rim[k] = Transform3D(b, center + e * rad)
 		_s[k] = minf(_s[k] + delta / BLEND_TIME, 1.0)
 		pose[k] = pose_for(k, ctrl[k])
 

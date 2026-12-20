@@ -12,9 +12,12 @@ extends SceneTree
 ## Kryterium (zgłoszenie użytkownika 2026-12-01 "chwyt od spodu"): kciuki
 ## u góry wieńca, kłykcie do przodu, wnętrza dłoni do środka koła, palce
 ## obejmują wieniec od zewnątrz i z przodu, nadgarstki od kierowcy.
+## Zgłoszenie 2026-12-20 "dłoń wykręcona / bokiem": chwyt obrócony
+## o WheelHands.GRIP_TWIST_DEG wokół rurki - z fotela widać grzbiet dłoni.
+## Drugi argument = inny kąt obrotu (porównanie wariantów).
 ## Zgłoszenie 2026-12-19 "dłonie nigdy nie łapią kierownicy": wieniec
 ## w dłoniach mimo kontrolerów obok, ramiona dochodzą do dłoni.
-##   godot --xr-mode off --resolution 960x600 -s res://tests/hands_shot.gd -- KATALOG </dev/null
+##   godot --xr-mode off --resolution 960x600 -s res://tests/hands_shot.gd -- KATALOG [KĄT] </dev/null
 
 var main
 var car: StuntCar
@@ -55,6 +58,8 @@ func _initialize() -> void:
 	var a := OS.get_cmdline_user_args()
 	if a.size() > 0:
 		out = a[0]
+	if a.size() > 1:
+		wh.twist_deg = float(a[1])
 	root.get_node("GameSettings").persist = false
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)

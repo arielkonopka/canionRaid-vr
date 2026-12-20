@@ -22,7 +22,7 @@ extends SceneTree
 ##   - jedna ręka na 6:00 i 12:00: dłoń przy rurce prawdziwej siatki
 ##     (concept: wieniec w kształcie litery D, promień zależny od kąta);
 ##   - auto jedzie 30 m/s: nadgarstek ramienia przy nadgarstku narysowanej
-##     dłoni (< 1 cm, w przejściu chwyt/puszczenie < 3 cm; przed poprawką
+##     dłoni (< 1 cm, w przejściu chwyt/puszczenie < 4 cm; przed poprawką
 ##     0,2-0,45 m - kontrolery w świecie z pozy auta z poprzedniej klatki).
 ##   godot --headless --xr-mode off -s res://tests/wheel_hands_test.gd </dev/null
 
@@ -256,11 +256,17 @@ func _physics_process(_d: float) -> bool:
 					_check(tgt.distance_to(want) < 0.001, "%s: cel IK %s = nadgarstek wyświetlanej dłoni (%.4f m)" % [m, s, tgt.distance_to(want)])
 					_check(arm_wrist[k].distance_to(drawn_wrist[k]) < 0.03,
 							"%s: ramię %s dochodzi do dłoni na wieńcu (%.3f m)" % [m, s, arm_wrist[k].distance_to(drawn_wrist[k])])
-					# Orientacja: Z kontrolera wzdłuż osi kolumny (do kierowcy),
-					# X prawej na zewnątrz wieńca, lewej do środka.
+					# Orientacja: chwyt "z boku" (Z kontrolera wzdłuż osi kolumny
+					# do kierowcy, X prawej na zewnątrz wieńca, lewej do środka)
+					# obrócony o WheelHands.GRIP_TWIST_DEG wokół rurki w stronę
+					# kierowcy (grzbiet dłoni do kierowcy).
 					var e := ((dp.origin - c) - ax * (dp.origin - c).dot(ax)).normalized()
-					_check(dp.basis.z.normalized().dot(ax) > 0.99 and dp.basis.x.normalized().dot(e) * (1.0 if k == 1 else -1.0) > 0.99,
-							"%s: dłoń %s ułożona na wieńcu (Z·oś %.2f)" % [m, s, dp.basis.z.normalized().dot(ax)])
+					var x0 := e * (1.0 if k == 1 else -1.0)
+					var tw := deg_to_rad(WheelHands.GRIP_TWIST_DEG)
+					var wz := ax * cos(tw) - x0 * sin(tw)
+					var wx := x0 * cos(tw) + ax * sin(tw)
+					_check(dp.basis.z.normalized().dot(wz) > 0.99 and dp.basis.x.normalized().dot(wx) > 0.99,
+							"%s: dłoń %s ułożona na wieńcu (Z·oczekiwana %.2f, X·oczekiwana %.2f)" % [m, s, dp.basis.z.normalized().dot(wz), dp.basis.x.normalized().dot(wx)])
 					on_wheel0[k] = _wheel_node().global_transform.affine_inverse() * (car.global_transform * main._hands.pose[k].origin)
 				# Zapis powtórki = wyświetlane pozy.
 				main.race_state = main.Race.RACING
@@ -355,7 +361,9 @@ func _physics_process(_d: float) -> bool:
 				# (cel IK jedzie ~2 cm na krok fizyki) IK bywa krok za celem.
 				_check(moving_n > 10 and moving_err_still < 0.01,
 						"%s: 30 m/s - ramię przy narysowanej dłoni (najgorzej %.3f m, %d klatek)" % [m, moving_err_still, moving_n])
-				_check(moving_err < 0.03, "%s: 30 m/s - w przejściu chwyt/puszczenie najwyżej %.3f m" % [m, moving_err])
+				# 4 cm: przy chwycie obróconym o GRIP_TWIST_DEG nadgarstek w przejściu
+				# 0,1 s jedzie dalej niż przy dawnym (było 3 cm, wychodzi ~3,3).
+				_check(moving_err < 0.04, "%s: 30 m/s - w przejściu chwyt/puszczenie najwyżej %.3f m" % [m, moving_err])
 				car.freeze = true
 				car.linear_velocity = Vector3.ZERO
 				mi_idx += 1
