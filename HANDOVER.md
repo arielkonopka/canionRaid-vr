@@ -2070,7 +2070,7 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
     - Bez manekina (studio w `hands_shot`) oś dłoni biegnie wzdłuż kolumny do kierowcy.
     - `twist_deg` (stały obrót) służy tylko do porównań: `hands_shot -- KATALOG [KĄT|-] [ODCHYLENIE]`.
   - **Ograniczenie:** w sedanie i autach z jego kokpitem przy chwycie 9-3 przedramię biegnie ok. 45° wzdłuż wieńca (łokieć manekina jest nisko). Zostaje 11–17° różnicy między dłonią a przedramieniem, a przy kierownicy 60° w chwycie niesymetrycznym lewa dłoń ma 28°. Dalsza poprawa wymagałaby zmiany położenia łokcia lub bieguna, co działa też poza kierownicą.
-  - **Do sprawdzenia w goglach:** czy ukośna rurka w pięści (przechylenie 30°) nie wygląda na wychodzącą z dłoni.
+  - **Gogle 2026-12-20:** użytkownik "teraz dłonie bez zarzutu" - przechylenie 30° i różnica w sedanie nie przeszkadzają.
 - **Dźwięk uderzenia w pachołek** (`ConeAudio`, od 2026-12-19; użytkownik: „jak auto uderza w pachołki, powinien być dźwięk uderzenia w pachołek drogowy”):
   - **Przebieg:** każda próbka to całe przewrócenie: głuche uderzenie zderzaka, po ~0,6 s upadek, odbicie i szur. Jest zgrana z lotem w `knock_items` (tween 0,6 s). **Przy zmianie czasu lotu trzeba zmienić `ConeAudio.LAND_T`.**
   - **Brzmienie pachołka:** mody ~95 / 290 / 750 / 1450 Hz, szur ~1,6 kHz.
@@ -3171,7 +3171,7 @@ Na prośbę z jazdy („za mało utrudnień, nie widziałem ani mostów, ani poc
     - etap 9-3 sprawdza kąt kierownicy;
     - próg przejścia 3,5 cm.
   - Commity `72ed19f` i `83c38ff` na gałęzi `worktree-wf_f17e6ac1-6b9-1`.
-  - Nie sprawdzone w goglach.
+  - **Ocena w goglach (2026-12-20): "teraz dłonie bez zarzutu"** - przyjęte.
 - **2026-12-20, czarna kostka (analiza, bez zmian w kodzie):** użytkownik:
   "czarna kostka, jakby duży pixel, często w tunelach", "przemieszcza się
   z tłem" (jest w scenie, nie na ekranie). Workflow czarna-kostka (3
