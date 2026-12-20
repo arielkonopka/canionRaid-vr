@@ -4,7 +4,7 @@ Dokument przekazania dla agenta, który nie pamięta wcześniejszych sesji.
 Ma wystarczyć, żeby od razu kontynuować pracę. Zasady utrzymywania
 dokumentu są w `CLAUDE.md`.
 
-Ostatnia aktualizacja: 2026-12-20 (dłonie w linii przedramienia; czarna kostka - poprawka materiałów w toku)
+Ostatnia aktualizacja: 2026-12-20 (czarna kostka: materiały bez fp16 normalize(V+L), wgrane do oceny w goglach)
 
 ---
 
@@ -732,6 +732,26 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   w goglach. Zbieranie logu w tle przerywa się wtedy z kodem 255.
 
 ### Pułapki środowiska i silnika (objaw → przyczyna)
+
+- **Czarna kostka ~0,9° w goglach ("duży piksel", przesuwa się z tłem,
+  zwykle nad twarzą/na podsufitce, na suficie tunelu przy wylocie; na PC
+  brak)** → renderer Mobile 4.6 (EXPLICIT_FP16, Adreno) w `light_compute`
+  liczy `hvec3 H = normalize(V + L)` dla każdego światła bez warunku N·L
+  (Burley, Schlick-GGX - domyślny!, clearcoat; `light_compute_vertex` przy
+  każdym specular poza DISABLED). Patrząc w stronę słońca V+L→0 → NaN.
+  Zasady dla nowych materiałów:
+  - `StandardMaterial3D`/`ORMMaterial3D`: specular DISABLED, bez clearcoat.
+    Autoload MatGuard (`scripts/material_safe.gd`) robi to sam dla węzłów
+    wchodzących do drzewa; materiał przypisywany węzłowi już w drzewie
+    przepuść przez `MaterialSafe.fix_material()` (np. `wrong_side.gd`).
+  - Shadery: `render_mode specular_disabled`, albo
+    `#include "res://shaders/safe_light.gdshaderinc"` (+ `safe_specular =
+    SPECULAR`), albo `unshaded`.
+  - Bez `vertex_lighting`, `SHADING_MODE_PER_VERTEX`, `force_vertex_shading`.
+  - Label3D/Sprite3D: `shaded = false` (wewnętrzny materiał ma GGX).
+  - `return` w `light()` → SHADER ERROR.
+  - Pilnuje `tests/material_safe_test.gd` (w `./quest.sh test`).
+  - Potwierdzenie w goglach: czeka na ocenę użytkownika.
 
 - **Masa błędów "_internal_validate ... bsearch_custom" w teście** →
   `Array.bsearch_custom(wartość, ...)` na tablicy typowanej
@@ -2132,6 +2152,21 @@ wtyczka, `openxr_action_map.tres` i układ skryptu budowania (`quest.sh`).
   z tła (`car.apply_engine` + `peak_torque()`). Przy elektryku skrzynia
   wyświetla "1 bieg". Auto z tła pokazuje wybrany lakier na żywo.
 
+### Materiały bez fp16 normalize(V+L) (czarna kostka)
+- `project.godot`: `force_lambert_over_burley` (+ `.mobile`, w 4.6 i tak true).
+- Autoload MatGuard (`MaterialSafe`): na `node_added`, deferred do końca
+  klatki, specular DISABLED i bez clearcoat. Odbicia nieba zostają, znika
+  bezpośredni odblask słońca/lamp - najbardziej widać na masce sedana
+  (bardziej matowa). SPECULAR_TOON odrzucony (równo rozjaśnia całą maskę).
+- `shaders/safe_light.gdshaderinc`: własne `light()` w highp (Lambert +
+  Schlick-GGX jak silnik, H chronione, SPECULAR_LIGHT ≤ 30000 bo silnik
+  przepisuje do half; bez rozmiaru światła i kompensacji energii).
+  Używają: `road`, `facade`, `ocean`, `period_paint`.
+- `specular_disabled`: `concrete`, `tunnel`, `shale`, `rock`,
+  `rock_biplanar`, `ground`, `ground_river`.
+- Gdyby wróciła prośba o połysk lakieru: lakier sedana/concept cara jako
+  ShaderMaterial z `safe_light` albo `next_pass` z samym odblaskiem.
+
 ### Budowanie na Questa 3
 ```
 ./quest.sh            # build + wgranie + start (czeka na podłączenie i zgodę gogli)
@@ -2386,6 +2421,11 @@ Na prośbę z jazdy („za mało utrudnień, nie widziałem ani mostów, ani poc
 - `title_test`: OK.
 - `respawn_test`: OK.
 - `drive_test 95`: soft 0:24.00/0:24.05, sport 0:24.06/0:24.07, stiff 0:24.10/0:24.17 (auto/manual).
+
+**Materiały bez fp16 normalize(V+L) (2026-12-20, merge `ebbb4f3`):**
+- `material_safe_test` (w `./quest.sh test`, ~84 s): 0 naruszeń na 1530 materiałów (tytuł, wąwóz, tunel trasy 1, przejazd 1027, most trasy 33 w ulewie z wybuchem, 9 aut, zmienne skryptów, 12 shaderów spatial).
+- `drive_test 95`: soft 0:24.00/0:24.05, sport 0:24.06/0:24.07, stiff 0:24.10/0:24.17 (auto/manual), bez RESPAWN.
+- `structure_drive_test tunel`, `tunel_luk`: OK. `title_test`: OK. `./quest.sh test`: 69 testów OK.
 
 ## 7. Historia sesji
 
@@ -3172,30 +3212,24 @@ Na prośbę z jazdy („za mało utrudnień, nie widziałem ani mostów, ani poc
     - próg przejścia 3,5 cm.
   - Commity `72ed19f` i `83c38ff` na gałęzi `worktree-wf_f17e6ac1-6b9-1`.
   - **Ocena w goglach (2026-12-20): "teraz dłonie bez zarzutu"** - przyjęte.
-- **2026-12-20, czarna kostka (analiza, bez zmian w kodzie):** użytkownik:
-  "czarna kostka, jakby duży pixel, często w tunelach", "przemieszcza się
-  z tłem" (jest w scenie, nie na ekranie). Workflow czarna-kostka (3
-  soczewki + synteza, `/home/c/tmp/claude01/czarna-kostka/`). Najmocniejsza
-  teza (~0,65): NaN w oświetleniu fp16 renderera mobile Godota 4.6
-  (`EXPLICIT_FP16`, `hvec3 H = normalize(V + L)` bez ochrony przed V+L=0,
-  przy domyślnym Burley/Schlick-GGX), gdy OmniLight tunelu stoi dokładnie
-  za widoczną powierzchnią (ściana między rurami, szyba auta, bot).
-  Na Adreno plama ~0,9° (~20 px), na PC poniżej piksela. Siatki tunelu
-  czyste (skan `scan_meshes.gd`), drobne drzazgi tylko na fasadach
-  dwururowych w wąwozie. Eksperyment: `bench.cfg` z `ab="tunnel_lights"`
-  wgrany na gogle (gra bez świateł tunelu, jednorazowo) - **kostki
-  były nadal** (użytkownik 2026-12-20), więc OmniLighty tunelu nie są
-  jedyną przyczyną. Ten sam kod silnika liczy H także dla słońca
-  (`if (is_directional || attenuation > ...)`, bez warunku NdotL):
-  V+L=0, gdy patrzymy dokładnie w kierunku słońca na oświetlaną
-  powierzchnię - plama w stałym kierunku świata (słońce ~50° nad
-  horyzontem, `main.tscn` Sun), w tunelu na suficie, w kabinie na
-  podsufitce. Kandydat nr 1 teraz. Obejście: `force_lambert_over_burley`
-  (jest w silniku) + specular inny niż Schlick-GGX (toon/disabled albo
-  własne `light()` w highp w shaderach projektu). Poprawka po potwierdzeniu: plan G1 z
-  `docs/PERF_PLAN.md` (tunel bez OmniLight, `shaders/tunnel.gdshader`)
-  albo `render_mode diffuse_lambert, specular_disabled` w shaderach
-  oświetlanych + Lambert w materiałach auta.
+- **2026-12-20, czarna kostka:** użytkownik: "czarna kostka, jakby duży
+  pixel, często w tunelach", "przemieszcza się z tłem", "zazwyczaj trochę
+  powyżej twarzy, ale potrafi się pojawić na suficie, zwłaszcza przy
+  wyjeżdżaniu z tunelu". Pierwsza teza (OmniLighty tunelu) odpadła: A/B
+  `bench.cfg ab="tunnel_lights"` - "były kostki". Diagnoza: fp16
+  `H=normalize(V+L)` od słońca (opis w sekcji 3). Workflow kostka-slonce
+  (implementacja → przegląd → poprawki, gałąź `worktree-wf_3c3a686e-653-1`,
+  merge `ebbb4f3`): force_lambert, MatGuard, `safe_light.gdshaderinc`,
+  specular_disabled w matowych shaderach, Label3D bez cieniowania, nowy
+  `material_safe_test` (0 naruszeń na 1530 materiałów; sceny: tytuł,
+  wąwóz, tunel trasy 1, przejazd 1027, most trasy 33 w ulewie z wybuchem,
+  9 aut, zmienne skryptów, 12 shaderów). Przegląd znalazł barierę
+  WrongSide (materiał przypisywany węzłom już w drzewie) - poprawione
+  `fix_material`. Zrzuty przed/po: `/home/c/tmp/claude01/kostka-slonce/r2/cmp/`
+  - bez zmian poza matowszym lakierem sedana i concept cara. Testy:
+  drive_test 95 soft 24.00/24.05, sport 24.06/24.07, stiff 24.10/24.17,
+  bez RESPAWN; structure_drive_test tunel i tunel_luk OK; title_test OK;
+  `./quest.sh test` 69 testów OK. **Czeka na ocenę w goglach.**
 
 ## 8. Kolejka zadań
 
