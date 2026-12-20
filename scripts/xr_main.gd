@@ -1672,7 +1672,12 @@ func _spawn_extremist() -> void:
 ## inbox urozmaicenia-plan-i-kod-odcinka). Kod ukryty przed graczem - log.
 var segments: SegmentEvents
 func _update_segments(delta: float) -> void:
-	if not (_endless and track.autostrada) or race_state != Race.RACING:
+	if not (_endless and track.autostrada):
+		return
+	if race_state != Race.RACING:
+		# Powtórka kraksy, odradzanie: pociąg jedzie dalej (RailTrain), więc
+		# światła, zapory i fazy przejazdu też - bez wypuszczania i zgrywania.
+		_update_crossings(delta, false)
 		return
 	_works_traffic()
 	_update_trains()
@@ -1843,25 +1848,35 @@ const XING_ARRIVE := 3.0              # [s] gracz od toru, gdy zapalają się ś
 const XING_GATES_AFTER := 3.0
 const XING_OPEN_AFTER := 2.0
 const XING_QUEUE_GAP := 8.5           # [m] miejsca w kolejce
-const XING_DECEL := 3.0               # [m/s²] dojazd do miejsca w kolejce
 ## Poziom 3: czoło na drodze tyle s przed graczem jadącym bez zmiany prędkości
 ## (skład ~2-4 s na drodze - gracz trafia w jego bok, jeśli nie zahamuje).
 const XING_LEAD_3 := 0.5
+const XING_SCAN_STEP := 50.0
 var _xings := {}                      # k -> stan przejazdu
+var _xing_scan_p := -INF              # [m] gracz przy ostatnim szukaniu przejazdów
 var xing_trains := 0                  # (test) wypuszczone pociągi
 var xing_arms_hit := 0                # (test) złamane ramiona zapór
 
 
-func _update_crossings(delta: float) -> void:
+## sync = false (poza wyścigiem): bez wypuszczania i zgrywania pociągu,
+## tylko światła, zapory i fazy.
+func _update_crossings(delta: float, sync := true) -> void:
 	var tp = track.get("traps")
-	if tp == null:
+	if tp == null or not is_instance_valid(car):
 		return
 	var p := _last_safe_dist
-	for tr in (tp as TrapPlan).traps(p, p + 1500.0):
-		if int(tr["trap"]) == 8 and not _xings.has(int(tr["k"])) and float(tr["d"]) > p + 50.0:
-			_xings[int(tr["k"])] = {"tr": tr, "train": null, "phase": "wait", "lights": false,
+	# Szukanie co XING_SCAN_STEP m (traps() buduje tablicę) - przejazd
+	# wchodzi do _xings ~1,4 km przed torem, wypuszczenie pociągu najdalej
+	# XING_SPAWN / v_pociągu (~30-45 s) przed nim.
+	if absf(p - _xing_scan_p) >= XING_SCAN_STEP:
+		_xing_scan_p = p
+		for tr in (tp as TrapPlan).traps(p, p + 1500.0):
+			if int(tr["trap"]) == 8 and not _xings.has(int(tr["k"])) and float(tr["d"]) > p + 50.0:
+				_xings[int(tr["k"])] = {"tr": tr, "train": null, "phase": "wait", "lights": false,
 					"gates": false, "t_on": 0.0, "t_off": 0.0, "closed": false, "locked": false,
-					"node": null, "find_t": 0.0, "slots": {}, "slots_onc": {}}
+						"node": null, "find_t": 0.0, "slots": {}, "slots_onc": {}}
+	if _xings.is_empty():
+		return
 	for k in _xings.keys():
 		var x: Dictionary = _xings[k]
 		var tr: Dictionary = x["tr"]
@@ -1884,7 +1899,9 @@ func _update_crossings(delta: float) -> void:
 		var te := (d - p) / maxf(car.speed, 8.0)
 		match String(x["phase"]):
 			"wait":
-				if not bool(tr["train"]):
+				if not sync:
+					pass
+				elif not bool(tr["train"]):
 					x["phase"] = "none"
 				else:
 					var tt := _xing_target(tr, te)
@@ -1900,7 +1917,7 @@ func _update_crossings(delta: float) -> void:
 					x["phase"] = "gone"
 				else:
 					var eta := tn.front_left / maxf(tn.speed, 1.0)
-					if not bool(x["locked"]):
+					if sync and not bool(x["locked"]):
 						var tt := _xing_target(tr, te)
 						var goal := tn.v_nom
 						if tt >= 0.5:
@@ -1963,7 +1980,9 @@ func _spawn_xing_train(tr: Dictionary, vt: float, tt: float) -> RailTrain:
 	var rdir := (rh * sin(th) + fh * cos(th) * float(tr["skew"])).normalized()
 	var dir := float(tr["train_dir"])
 	var freight := bool(tr["freight"])
-	var n: int = (8 + _bot_rng.randi() % 6) if freight else (3 + _bot_rng.randi() % 3)
+	# Z hasha pułapki (nie z _bot_rng - nie przesuwa losowań botów).
+	var hv := hash([int(tr["k"]), float(tr["d"])]) & 0x7FFFFFFF
+	var n: int = (8 + hv % 6) if freight else (3 + hv % 3)
 	var tn := RailTrain.new()
 	tn.speed = vt
 	tn.v_nom = vt
@@ -1988,6 +2007,8 @@ func _spawn_xing_train(tr: Dictionary, vt: float, tt: float) -> RailTrain:
 ## przy 4 m/s² - wtedy przejeżdża). id - auto; kolejność wg odległości
 ## od linii przy zapisie (nowi z daleka są zawsze dalej).
 func crossing_slot(id: int, dist: float, v: float, onc := false) -> float:
+	if _xings.is_empty():
+		return INF
 	for x in _xings.values():
 		if not bool(x["closed"]):
 			continue
@@ -2005,6 +2026,10 @@ func crossing_slot(id: int, dist: float, v: float, onc := false) -> float:
 		for o in slots.values():
 			if float(o) >= 0.0 and float(o) < mine:
 				rank += 1
+		# Gracz przed autem w kolejce (bot na szynie go nie widzi - _lead_gap
+		# działa tylko dla botów z fizyką).
+		if not onc and _last_safe_dist > dist and _last_safe_dist <= line + 1.0:
+			rank += 1
 		return line + (1.0 if onc else -1.0) * XING_QUEUE_GAP * float(rank)
 	return INF
 
@@ -4172,7 +4197,7 @@ func _update_oncoming(delta: float) -> void:
 			if xs < INF:
 				if o.v_hold < 0.0:
 					o.v_hold = o.v
-				o.v = minf(o.v_hold, sqrt(2.0 * XING_DECEL * maxf(o.dist - xs, 0.0)))
+				o.v = minf(o.v_hold, sqrt(2.0 * BotDriver.XING_DECEL * maxf(o.dist - xs, 0.0)))
 				if o.dist - o.v * delta < xs:
 					o.v = 0.0
 			elif o.v_hold >= 0.0:

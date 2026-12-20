@@ -32,6 +32,10 @@ var _whistle: AudioStreamPlayer3D = null
 var whistled := false
 static var _whistle_wav: AudioStreamWAV = null
 static var _rumble_wav: AudioStreamWAV = null
+## Zadanie WorkerThreadPool liczące gwizd i turkot (prebake) albo -1.
+## Liczenie w klatce wypuszczenia pociągu zacinało grę (gwizd ~85 ms na PC,
+## na Queście kilkaset ms - przegląd etapu 4b).
+static var _bake_task := -1
 
 
 ## n_cars - liczba wagonów (bez lokomotywy), freight - towarowy (kolory,
@@ -109,12 +113,34 @@ func add_collision() -> void:
 	add_child(_body)
 
 
+## Liczy dźwięki przejazdu w tle (StuntTrack._build_crossing - kawałek
+## z przejazdem powstaje dużo wcześniej niż pociąg). Wołać z wątku głównego.
+static func prebake() -> void:
+	if _bake_task < 0 and _whistle_wav == null:
+		_bake_task = WorkerThreadPool.add_task(_bake_all, false, "RailTrain sounds")
+
+
+static func _bake_all() -> void:
+	var w := bake_whistle()
+	var r := bake_rumble()
+	_rumble_wav = r
+	_whistle_wav = w
+
+
+## Dźwięki gotowe (czeka na zadanie z prebake, gdy jeszcze trwa; bez
+## prebake liczy w tej klatce).
+static func _sounds_ready() -> void:
+	if _bake_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_bake_task)
+		_bake_task = -1
+	if _whistle_wav == null:
+		_bake_all()
+
+
 ## Dźwięki (przejazd): gwizd (whistle(), raz) i turkot kół w pętli.
 func add_sound() -> void:
 	EnvAudio.ensure_bus()
-	if _whistle_wav == null:
-		_whistle_wav = bake_whistle()
-		_rumble_wav = bake_rumble()
+	_sounds_ready()
 	_whistle = AudioStreamPlayer3D.new()
 	_whistle.stream = _whistle_wav
 	_whistle.bus = EnvAudio.BUS
@@ -144,19 +170,18 @@ static func bake_whistle() -> AudioStreamWAV:
 	var rate := 22050
 	var n := int(rate * 4.6)
 	var data := PackedInt32Array()
-	data.resize(n)
-	for i in n:
-		var t := float(i) / rate
-		var env := 0.0
-		for blast in [[0.0, 1.6], [2.1, 4.3]]:
-			var a: float = blast[0]
-			var b: float = blast[1]
-			if t >= a and t < b:
-				env = minf(minf((t - a) / 0.06, 1.0), minf((b - t) / 0.15, 1.0))
-		var x := 0.0
-		for f in [311.0, 370.0]:
-			x += sin(TAU * f * t) + 0.45 * sin(TAU * 2.0 * f * t) + 0.2 * sin(TAU * 3.0 * f * t)
-		data[i] = int(tanh(x * 0.45) * env * 26000.0)
+	data.resize(n)                     # zera - cisza między sygnałami
+	for blast in [[0.0, 1.6], [2.1, 4.3]]:
+		var a: float = blast[0]
+		var b: float = blast[1]
+		for i in range(int(a * rate), mini(int(b * rate), n)):
+			var t := float(i) / rate
+			var env := minf(minf((t - a) / 0.06, 1.0), minf((b - t) / 0.15, 1.0))
+			var p1 := TAU * 311.0 * t
+			var p2 := TAU * 370.0 * t
+			var x := sin(p1) + 0.45 * sin(2.0 * p1) + 0.2 * sin(3.0 * p1) \
+					+ sin(p2) + 0.45 * sin(2.0 * p2) + 0.2 * sin(3.0 * p2)
+			data[i] = int(tanh(x * 0.45) * env * 26000.0)
 	return AudioUtil.wav(data, rate, 16, false)
 
 

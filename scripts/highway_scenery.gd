@@ -10,7 +10,7 @@ class_name HighwayScenery
 ## (HighwayPlan). Wyjście: lista węzłów do `_adopt` w kawałku - kawałek
 ## buduje je w kolejnych klatkach (slice_build), a znika razem z nimi.
 ##
-##   HighwayScenery.build(samples, plan, rng, edges) -> Array[Node3D]
+##   HighwayScenery.build(samples, plan, rng, edges[, structures, traps]) -> Array[Node3D]
 ##
 ## `edges` = Vector2(lewa, prawa) krawędź asfaltu [m od osi naszej jezdni]:
 ## prawa = +szerokość/2, lewa = zewnętrzna krawędź jezdni z naprzeciwka
@@ -78,8 +78,10 @@ static func edges_for(width: float, median := TrackGenerator.HIGHWAY_MEDIAN) -> 
 
 ## structures (etap 3): bez dekoracji nad rzeką pod mostem (stały na
 ## poziomie ziemi nad dziurą w niej).
+## traps (etap 4b): bez obiektów na torze przejazdu kolejowego (pułapka 8,
+## tor do StuntTrack.XING_REACH m w obie strony od drogi).
 static func build(samples: Array, plan: HighwayPlan, rng: RandomNumberGenerator, edges: Vector2,
-		structures: StructurePlan = null) -> Array:
+		structures: StructurePlan = null, traps: TrapPlan = null) -> Array:
 	var out := []
 	if samples.size() < 2:
 		return out
@@ -94,14 +96,76 @@ static func build(samples: Array, plan: HighwayPlan, rng: RandomNumberGenerator,
 	_posts(samples, plan, edges, d0, d1, kinds)
 	_noise_walls(samples, plan, edges, d0, d1, kinds)
 	_biome_props(samples, plan, edges, d0, d1, rng, kinds, structures)
+	var rails := _rail_lines(samples, traps, d0, d1)
+	if not rails.is_empty():
+		for kind in kinds:
+			kinds[kind] = kinds[kind].filter(func(it): return not _on_rail(rails, it[0], kind))
+		boxes = boxes.filter(func(b): return not _on_rail(rails, b[0], "building"))
 	for kind in kinds:
 		out.append(_multimesh(kind, kinds[kind]))
 	if not boxes.is_empty():
 		out.append(_collision(boxes))
 	for p in plan.posts_between(d0, d1):
-		if p["major"]:
+		if p["major"] and not _on_rail(rails, _upright_xf(samples, float(p["dist"]), edges.y + POST_OFFSET, 1), "km_post"):
 			out.append(_km_label(samples, float(p["dist"]), edges.y + POST_OFFSET, int(p["km"])))
 	return out
+
+
+## Pas wolny od dekoracji wokół osi toru przejazdu [m]: nasyp 7 m i słupy
+## trakcyjne 3,6 m od osi z wysięgnikiem (StuntTrack._build_crossing).
+const RAIL_CLEAR := 5.5
+## Przybliżony promień obiektu w rzucie przy skali 1 [m].
+const RAIL_ITEM_R := {"noise_wall": 2.5, "turbine": 4.0, "broadleaf": 3.5, "conifer": 2.5,
+		"palm": 3.0, "bush": 1.5, "cactus": 1.0, "rock": 1.5, "lamp": 0.5, "km_post": 0.5, "hm_post": 0.5}
+## Przejazdy z sąsiednich kawałków: oś toru przedłużana od skrajnej próbki
+## po prostej - dalej niż tyle [m] od kawałka pomijamy (błąd na łuku).
+const RAIL_NEAR := 300.0
+
+
+## Osie torów przejazdów (pułapka 8) w układzie próbek: [punkt na osi naszej
+## jezdni (y = 0), kierunek toru (poziomy, jednostkowy)]. Kierunek jak
+## StuntTrack._build_crossing.
+static func _rail_lines(samples: Array, traps: TrapPlan, d0: float, d1: float) -> Array:
+	var out := []
+	if traps == null:
+		return out
+	for tr in traps.traps(d0 - RAIL_NEAR, d1 + RAIL_NEAR):
+		if int(tr["trap"]) != 8:
+			continue
+		var d := float(tr["d"])
+		if d < d0 - RAIL_NEAR or d > d1 + RAIL_NEAR:
+			continue
+		var dc := clampf(d, d0, d1)
+		var fr := frame_at(samples, dc)
+		var rh: Vector3 = ((fr["right"] as Vector3) * Vector3(1, 0, 1)).normalized()
+		var fh := Vector3.UP.cross(rh).normalized()
+		var c: Vector3 = (fr["pos"] as Vector3) + fh * (d - dc)
+		c.y = 0.0
+		var th := deg_to_rad(float(tr["angle"]))
+		var rdir := (rh * sin(th) + fh * cos(th) * float(tr["skew"])).normalized()
+		out.append([c, rdir])
+	return out
+
+
+## Czy obiekt (transformacja `xf`, rodzaj `kind`) zachodzi na tor przejazdu.
+## Budynek: pudło jednostkowe skalowane bazą - promień z połowy przekątnej.
+static func _on_rail(rails: Array, xf: Transform3D, kind: String) -> bool:
+	if rails.is_empty():
+		return false
+	var r: float
+	if kind == "building":
+		r = 0.5 * Vector2(xf.basis.x.length(), xf.basis.z.length()).length()
+	else:
+		r = float(RAIL_ITEM_R.get(kind, 2.0)) * xf.basis.x.length()
+	for rl in rails:
+		var v: Vector3 = xf.origin - (rl[0] as Vector3)
+		v.y = 0.0
+		var along := v.dot(rl[1])
+		if absf(along) > StuntTrack.XING_REACH + r:
+			continue
+		if (v - (rl[1] as Vector3) * along).length() < RAIL_CLEAR + r:
+			return true
+	return false
 
 
 ## Jedna strona ulicy w mieście: pierwszy rząd (z kolizją), w dużym mieście

@@ -222,7 +222,7 @@ func build() -> void:
 		var hrng := RandomNumberGenerator.new()
 		hrng.seed = hash([hwy_plan.seed_value, int(float(_samples[0]["dist"]))])
 		for n in HighwayScenery.build(_samples, hwy_plan, hrng,
-				HighwayScenery.edges_for(float(_samples[0]["width"])), hwy_structures):
+				HighwayScenery.edges_for(float(_samples[0]["width"])), hwy_structures, hwy_traps):
 			_adopt(n)
 		Perf.add("hwy_scenery", t0)
 		if not await _slice():
@@ -3214,6 +3214,8 @@ func _build_crossing(d: float) -> void:
 	var tr := hwy_traps.crossing_at(d)
 	if tr.is_empty() or absf(float(tr["d"]) - d) > 0.01:
 		return
+	# Gwizd i turkot pociągu liczone w tle teraz, nie w klatce wypuszczenia.
+	RailTrain.prebake()
 	var inv := global_transform.affine_inverse()
 	var lvl := int(tr["level"])
 	var xf0 := inv * transform_at_distance(d)
