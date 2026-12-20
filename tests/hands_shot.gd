@@ -12,12 +12,14 @@ extends SceneTree
 ## Kryterium (zgłoszenie użytkownika 2026-12-01 "chwyt od spodu"): kciuki
 ## u góry wieńca, kłykcie do przodu, wnętrza dłoni do środka koła, palce
 ## obejmują wieniec od zewnątrz i z przodu, nadgarstki od kierowcy.
-## Zgłoszenie 2026-12-20 "dłoń wykręcona / bokiem": chwyt obrócony
-## o WheelHands.GRIP_TWIST_DEG wokół rurki - z fotela widać grzbiet dłoni.
-## Drugi argument = inny kąt obrotu (porównanie wariantów).
+## Zgłoszenia 2026-12-20 "dłoń wykręcona / bokiem", "wyrównać
+## z przedramieniem": oś dłoni w linii przedramienia manekina (WheelHands
+## z PlayerDummy.arm_rig); w studiu (bez manekina) oś dłoni wzdłuż
+## kolumny. Drugi argument = stały obrót wokół rurki zamiast wyrównania
+## ("-" = wyrównanie), trzeci = WheelHands.max_tilt_deg (porównania).
 ## Zgłoszenie 2026-12-19 "dłonie nigdy nie łapią kierownicy": wieniec
 ## w dłoniach mimo kontrolerów obok, ramiona dochodzą do dłoni.
-##   godot --xr-mode off --resolution 960x600 -s res://tests/hands_shot.gd -- KATALOG [KĄT] </dev/null
+##   godot --xr-mode off --resolution 960x600 -s res://tests/hands_shot.gd -- KATALOG [KĄT|-] [ODCHYLENIE] </dev/null
 
 var main
 var car: StuntCar
@@ -46,6 +48,10 @@ const SHOTS := [["fotel_prosto", 0.0, "eye"], ["fotel_60", 60.0, "eye"], ["bok_6
 		["kombi_fotel_30", 30.0, "eye", "kombi"], ["kombi_bok", 0.0, "side", "kombi"],
 		["concept_fotel", 0.0, "eye", "concept"], ["concept_fotel_60", 60.0, "eye", "concept"],
 		["concept_gora", 0.0, "top", "concept"], ["concept_fotel_90", 90.0, "eye", "concept"],
+		["concept_pasazer_90", 90.0, "pass", "concept"],
+		["pasazer_prosto", 0.0, "pass"], ["pasazer_60", 60.0, "pass"], ["pasazer_90", 90.0, "pass"],
+		["pasazer_m60", -60.0, "pass"], ["blisko_prawa", 0.0, "r_close"], ["blisko_prawa_gora", 0.0, "r_close_top"],
+		["blisko_lewa", 0.0, "l_close"],
 		["studio_kierowca", 0.0, "s_driver"], ["studio_kierowca_60", 60.0, "s_driver"],
 		["studio_gora", 0.0, "s_top"], ["studio_przod", 0.0, "s_front"], ["studio_prawa", 0.0, "s_right"],
 		["studio_prawa_gora", 0.0, "s_right_top"], ["studio_prawa_kierowca", 0.0, "s_right_driver"],
@@ -58,8 +64,10 @@ func _initialize() -> void:
 	var a := OS.get_cmdline_user_args()
 	if a.size() > 0:
 		out = a[0]
-	if a.size() > 1:
+	if a.size() > 1 and a[1] != "-":
 		wh.twist_deg = float(a[1])
+	if a.size() > 2:
+		wh.max_tilt_deg = float(a[2])
 	root.get_node("GameSettings").persist = false
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
@@ -147,6 +155,14 @@ func _process(_d: float) -> bool:
 		for k in range(2):
 			var side := -1.0 if k == 0 else 1.0
 			cx[k] = Transform3D(Basis(er, eu, ax), c + er * side * (rad + CTRL_OUT) + ax * CTRL_BACK)
+		# Ramiona manekina (oś dłoni wzdłuż przedramienia) - w świecie, jak pozy.
+		wh.arms.clear()
+		if pd and not studio:
+			for k in range(2):
+				var ar := pd.arm_rig(k)
+				ar["shoulder"] = car.global_transform * (ar["shoulder"] as Vector3)
+				ar["pole"] = car.global_transform * (ar["pole"] as Vector3)
+				wh.arms.append(ar)
 		if pass_i == 0:
 			wh.reset()
 			wh.step(cx, true, true, c, r, u, 0.0, rad, 0.05, 1.0)
@@ -195,6 +211,15 @@ func _process(_d: float) -> bool:
 				_look(c + b.x * -0.9 + b.y * 0.25 + b.z * 0.1, c, b.y)
 			"top":
 				_look(c + b.y * 0.4 + b.z * 0.3, c, -b.z)
+			"r_close", "r_close_top", "l_close":
+				# Z bliska na pięść na wieńcu (3:00 / 9:00): rurka w pięści?
+				var sd := -1.0 if sh[2] == "l_close" else 1.0
+				var hp := c + r * rad * sd
+				var up_off := 0.14 if sh[2] == "r_close_top" else 0.02
+				_look(hp + b.x * 0.16 * sd + b.y * up_off - b.z * 0.08, hp, b.y)
+			"pass":
+				# Z fotela pasażera na prawą rękę (dłoń i przedramię z boku).
+				_look(eye + b.x * 0.75 - b.y * 0.12 - b.z * 0.05, c + b.x * 0.12 + b.z * 0.12 - b.y * 0.08, b.y)
 	if (f - 60) % HOLD == HOLD - 2:
 		root.get_viewport().get_texture().get_image().save_png("%s/dlonie_%s.png" % [out, sh[0]])
 	return false

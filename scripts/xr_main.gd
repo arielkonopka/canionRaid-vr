@@ -608,6 +608,12 @@ func _controller_in_car(c: Node3D) -> Transform3D:
 ## samych póz (PlayerDummy.hand_poses) i te same pozy w zapisie powtórki.
 var _hands := WheelHands.new()
 func _hands_step(delta: float) -> void:
+	# Ramiona manekina (układ auta) - oś dłoni na wieńcu wzdłuż przedramienia.
+	if _player_dummy:
+		if _hands.arms.size() != 2:
+			_hands.arms.resize(2)
+		_hands.arms[0] = _player_dummy.arm_rig(0)
+		_hands.arms[1] = _player_dummy.arm_rig(1)
 	_hands.step(_ctrl_car, _grip_in[0] and _air_tick, _grip_in[1] and _air_tick,
 			_rim_c, _rim_r, _rim_u, car.steering_wheel_deg, _rim_radius,
 			_air.min_radius, delta, _air_tick)

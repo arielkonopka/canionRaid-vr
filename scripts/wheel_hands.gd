@@ -33,14 +33,47 @@ var _started := false
 ## = wieniec okrągły, promień z argumentu step). Concept ma wieniec
 ## w kształcie litery D.
 var radii := PackedFloat32Array()
-## Obrót dłoni wokół rurki wieńca od chwytu "z boku" (wnętrze dłoni do
-## środka koła, kłykcie do przodu) w stronę kierowcy [stopnie].
-## Zgłoszenie z gogli 2026-12-20 "nadal trochę dziwnie trzyma kierownicę"
-## -> "wykręcona / bokiem": przy 0 z fotela widać dłoń z boku. Przy 70
-## kierowca widzi grzbiet dłoni, palce obejmują wieniec od zewnątrz
-## i z przodu (porównanie 0/45/70/90: tests/hands_shot.gd -- KATALOG KĄT).
-const GRIP_TWIST_DEG := 70.0
-var twist_deg := GRIP_TWIST_DEG
+## Oś dłoni wzdłuż przedramienia (zgłoszenia z gogli 2026-12-20: przy
+## chwycie "z boku" dłoń "wykręcona / bokiem", przy stałym obrocie o 70°
+## wokół rurki "jeszcze dziwniej ... wyrównać z przedramieniem"). Pięść
+## obejmuje rurkę (oś Y pozy = styczna wieńca, zero pozy na osi rurki),
+## a obrót dłoni wokół stycznej liczy się co krok tak, żeby oś dłoni
+## (środek chwytu -> nadgarstek siatki, wrist) szła wzdłuż przedramienia
+## manekina (łokieć -> nadgarstek; łokieć z PlayerDummy.elbow_at dla
+## nadgarstka tej dłoni - kilka iteracji). Ramiona w układzie póz:
+## arms[k] = PlayerDummy.arm_rig(k) (bark, biegun, długości kości).
+## Puste = bez manekina: oś dłoni wzdłuż kolumny do kierowcy.
+var arms: Array = []
+## Nadgarstek siatki w układzie pozy (cel IK ramienia).
+var wrist: Array[Vector3] = [PlayerDummy.wrist_local("L"), PlayerDummy.wrist_local("R")]
+## Dopuszczalne odchylenie osi pięści od stycznej wieńca w stronę
+## przedramienia [stopnie] (wieniec biegnie lekko ukośnie przez pięść,
+## jak przy prawdziwym chwycie; więcej wyjmowałoby rurkę z pięści).
+const MAX_TILT_DEG := 30.0
+var max_tilt_deg := MAX_TILT_DEG
+## Iteracje obrót -> nadgarstek -> łokieć (najwyżej; koniec, gdy kąt
+## zmienia się o < 0,05°). Zwykle 2-3, przy złapaniu do ~6.
+const ALIGN_ITERS := 8
+## Stała czasu wygładzenia kąta dłoni [s] (łokieć zależy od celu IK, który
+## zależy od kąta - bez filtra drobne drgania kontrolera mogłyby dawać
+## drgania dłoni).
+const ALIGN_TAU := 0.05
+## Przedramię prawie wzdłuż stycznej (rzut na płaszczyznę obrotu krótszy
+## niż ALIGN_PROJ_MIN długości): kąt obrotu źle określony, po przejściu
+## przez to położenie przeskakuje nawet o 180°. Wtedy wygładzenie słabnie
+## proporcjonalnie (dłoń stoi), a zmiana kąta jest ograniczona do
+## ALIGN_MAX_RATE (przeskok staje się obrotem w ~0,3 s zamiast 30°
+## na klatkę). Przy obecnym manekinie (bark >= 0,44 m za wieńcem) nie
+## występuje (najwyżej ~2°/klatkę); zabezpieczenie na przyszłe zmiany
+## barku lub fotela (próba: bark <= 0,2 m za wieńcem dawał ~35°/klatkę).
+const ALIGN_PROJ_MIN := 0.35
+const ALIGN_MAX_RATE := deg_to_rad(540.0)   # [rad/s], 6°/klatkę przy 90 Hz
+## Tylko do porównań (hands_shot -- KATALOG KĄT): stały obrót wokół rurki
+## od chwytu "z boku" w stronę kierowcy [stopnie] zamiast wyrównania
+## z przedramieniem. NAN = wyrównanie (gra).
+var twist_deg := NAN
+var _tw := PackedFloat64Array([NAN, NAN])      # obrót wokół stycznej [rad]
+var _tl := PackedFloat64Array([0.0, 0.0])      # odchylenie od stycznej [rad]
 
 
 ## ctrl: pozy kontrolerów [lewa, prawa]; grip: trzyma (ten sam próg co
@@ -86,11 +119,85 @@ func step(ctrl: Array[Transform3D], grip_l: bool, grip_r: bool, center: Vector3,
 			# Z kontrolera = oś kolumny (nadgarstek do kierowcy).
 			var rad := radius if radii.is_empty() else radius_at(_phi[k])
 			var b := Basis(e, y, ax) if k == 1 else Basis(-e, -y, ax)
-			if twist_deg != 0.0:
+			var gp := center + e * rad
+			if not is_nan(twist_deg):
 				b = Basis(y, deg_to_rad(twist_deg) * (-1.0 if k == 1 else 1.0)) * b
-			_rim[k] = Transform3D(b, center + e * rad)
+			else:
+				b = _aligned(k, b, gp, ax, delta)
+			_rim[k] = Transform3D(b, gp)
+		else:
+			_tw[k] = NAN
 		_s[k] = minf(_s[k] + delta / BLEND_TIME, 1.0)
 		pose[k] = pose_for(k, ctrl[k])
+
+
+## Baza dłoni k na wieńcu: b0 - chwyt "z boku" (Y = styczna), g - punkt
+## na osi rurki, ax - oś kolumny do kierowcy. Obrót wokół stycznej (theta)
+## i odchylenie osi pięści w stronę przedramienia (beta, do max_tilt_deg)
+## takie, że nadgarstek leży na linii łokieć - środek chwytu.
+func _aligned(k: int, b0: Basis, g: Vector3, ax: Vector3, delta: float) -> Basis:
+	var t := b0.y.normalized()
+	var v0 := b0 * wrist[k]
+	v0 -= t * v0.dot(t)                       # nadgarstek siatki leży w płaszczyźnie
+	var arm: Dictionary = arms[k] if k < arms.size() else {}
+	var mt := deg_to_rad(max_tilt_deg)
+	var th := 0.0
+	var be := 0.0
+	var wq := 1.0                             # pewność kąta 0..1
+	if arm.is_empty():
+		th = _angle_about(t, v0, ax)
+	else:
+		var sh: Vector3 = arm["shoulder"]
+		var pl: Vector3 = arm["pole"]
+		var la: float = arm["upper"]
+		var lb: float = arm["fore"]
+		var sm: float = arm["stretch_max"]
+		var th0 := _angle_about(t, v0, ax)
+		th = _tw[k] if not is_nan(_tw[k]) else th0
+		be = _tl[k] if not is_nan(_tw[k]) else 0.0
+		for i in range(ALIGN_ITERS):
+			var bb := _tilt_basis(t, v0, th, be) * b0
+			var el := PlayerDummy.elbow_at(sh, g + bb * wrist[k], pl, la, lb, sm)
+			var d := el - g
+			if d.length_squared() < 1e-8:
+				wq = 0.0
+				break
+			var dn := d.normalized()
+			wq = clampf((dn - t * dn.dot(t)).length() / ALIGN_PROJ_MIN, 0.0, 1.0)
+			var th2 := _angle_about(t, v0, d)
+			var be2 := clampf(asin(clampf(dn.dot(t), -1.0, 1.0)), -mt, mt)
+			var done := absf(wrapf(th2 - th, -PI, PI)) + absf(be2 - be) < deg_to_rad(0.05)
+			th = th2
+			be = be2
+			if done:
+				break
+		if is_nan(_tw[k]):
+			th = lerp_angle(th0, th, wq)      # złapanie przy złym kącie: jak bez manekina
+	if is_nan(_tw[k]):
+		_tw[k] = th
+		_tl[k] = be
+	else:
+		var a := (1.0 - exp(-delta / ALIGN_TAU)) * wq
+		var lim := ALIGN_MAX_RATE * delta
+		_tw[k] += clampf(wrapf(th - _tw[k], -PI, PI) * a, -lim, lim)
+		_tl[k] += clampf((be - _tl[k]) * a, -lim, lim)
+	return _tilt_basis(t, v0, _tw[k], _tl[k]) * b0
+
+
+## Obrót o th wokół stycznej t, potem odchylenie o be: oś dłoni
+## (kierunek v0 po obrocie) w stronę t, wokół osi prostopadłej do obu.
+static func _tilt_basis(t: Vector3, v0: Vector3, th: float, be: float) -> Basis:
+	var rb := Basis(t, th)
+	if be == 0.0:
+		return rb
+	var h := (rb * v0).normalized()
+	return Basis(h.cross(t).normalized(), be) * rb
+
+
+## Kąt obrotu wokół t od v0 do rzutu d na płaszczyznę prostopadłą do t.
+static func _angle_about(t: Vector3, v0: Vector3, d: Vector3) -> float:
+	var dp := d - t * d.dot(t)
+	return atan2(t.dot(v0.cross(dp)), v0.dot(dp))
 
 
 ## Promień z tablicy radii dla kąta phi w układzie wieńca bez obrotu
@@ -130,4 +237,6 @@ func reset() -> void:
 	held[1] = false
 	_s[0] = 1.0
 	_s[1] = 1.0
+	_tw[0] = NAN
+	_tw[1] = NAN
 	_started = false
