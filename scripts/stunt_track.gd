@@ -1281,7 +1281,10 @@ func _sign_text(root: Node3D, t: String, pos: Vector3, px: float, col: Color) ->
 	l.pixel_size = px
 	l.modulate = col
 	l.outline_size = 0
-	l.shaded = true
+	# Bez cieniowania: Label3D shaded dostaje wewnętrzny StandardMaterial3D
+	# ze Schlick-GGX, którego nie da się przestawić (fp16 normalize(V + L)
+	# -> czarna kostka, scripts/material_safe.gd).
+	l.shaded = false
 	l.position = pos
 	root.add_child(l)
 

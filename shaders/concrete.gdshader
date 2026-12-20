@@ -1,6 +1,10 @@
 // Beton filarów i płyty jezdni: plamy, zacieki i drobne ziarno w układzie
 // świata (bez UV), więc działa na każdej bryle.
 shader_type spatial;
+// Bez odblasku bezpośredniego (szorstki materiał): wbudowany Schlick-GGX
+// renderera Mobile liczy w fp16 normalize(V + L) -> NaN, czarna kostka
+// (scripts/material_safe.gd).
+render_mode specular_disabled;
 
 uniform vec3 base : source_color = vec3(0.62, 0.61, 0.58);
 

@@ -25,6 +25,10 @@ float waves(vec2 p) {
 			+ vnoise(p * 1.2 + vec2(TIME * 0.2, 0.0)) * 0.1;
 }
 
+
+// Własne light() w highp (bez fp16 normalize(V + L) - czarna kostka).
+#include "res://shaders/safe_light.gdshaderinc"
+
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
@@ -42,4 +46,5 @@ void fragment() {
 	ALBEDO = mix(col, sky, fres * 0.7);
 	ROUGHNESS = 0.12;
 	SPECULAR = 0.6;
+	safe_specular = SPECULAR;
 }

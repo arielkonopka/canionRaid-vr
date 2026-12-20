@@ -7,6 +7,10 @@
 // Szum okresowy z world_wrap.gdshaderinc - odporny na przesuwanie świata
 // (WorldOrigin) i bez rozsypki sin() przy dużych współrzędnych.
 shader_type spatial;
+// Bez odblasku bezpośredniego (szorstki materiał): wbudowany Schlick-GGX
+// renderera Mobile liczy w fp16 normalize(V + L) -> NaN, czarna kostka
+// (scripts/material_safe.gd).
+render_mode specular_disabled;
 
 #include "res://shaders/world_wrap.gdshaderinc"
 

@@ -23,6 +23,10 @@
 // Razem w najgorszym miejscu (blisko, w mchu): 6 odczytów zamiast 12.
 // Daleko: 2 (skała) + 2 (mech) zamiast do 6.
 shader_type spatial;
+// Bez odblasku bezpośredniego (szorstki materiał): wbudowany Schlick-GGX
+// renderera Mobile liczy w fp16 normalize(V + L) -> NaN, czarna kostka
+// (scripts/material_safe.gd).
+render_mode specular_disabled;
 
 uniform sampler2D rock_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;

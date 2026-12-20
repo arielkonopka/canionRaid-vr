@@ -78,6 +78,10 @@ func _init() -> void:
 	# nie zostanie przebudowana (klatka-dwie) - żółty odrobinę na wierzchu.
 	_mat.grow = true
 	_mat.grow_amount = 0.01
+	# Przypisywany w step() węzłom, które już są w drzewie - MatGuard
+	# (node_added) go nie zobaczy; bez Schlick-GGX w fp16 (czarna kostka,
+	# scripts/material_safe.gd).
+	MaterialSafe.fix_material(_mat)
 
 
 ## Napis "ZŁA JEZDNIA" ze strzałką przed kierowcą (dziecko auta, bez testu głębi).

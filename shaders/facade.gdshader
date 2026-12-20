@@ -18,6 +18,10 @@ uniform vec3 frame_color : source_color = vec3(0.82, 0.82, 0.80);
 varying vec3 bpos;
 varying vec3 bnorm;
 
+
+// Własne light() w highp (bez fp16 normalize(V + L) - czarna kostka).
+#include "res://shaders/safe_light.gdshaderinc"
+
 void vertex() {
 	vec3 sc = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
 	bpos = VERTEX * sc;
@@ -45,4 +49,5 @@ void fragment() {
 	ALBEDO = col;
 	ROUGHNESS = mix(0.88, 0.12, win);
 	SPECULAR = mix(0.4, 0.7, win);
+	safe_specular = SPECULAR;
 }

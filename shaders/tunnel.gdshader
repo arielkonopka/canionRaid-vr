@@ -18,6 +18,10 @@
 // Siatka: tylko ściany rury (ściany czołowe wylotów zostają na betonie,
 // bo patrzą na zewnątrz i świeci na nie słońce).
 shader_type spatial;
+// Bez odblasku bezpośredniego (szorstki materiał): wbudowany Schlick-GGX
+// renderera Mobile liczy w fp16 normalize(V + L) -> NaN, czarna kostka
+// (scripts/material_safe.gd).
+render_mode specular_disabled;
 
 uniform vec3 base : source_color = vec3(0.62, 0.61, 0.58);
 uniform vec3 lamp_color : source_color = vec3(0.85, 0.95, 1.0);

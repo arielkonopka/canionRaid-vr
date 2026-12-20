@@ -7,6 +7,10 @@ uniform sampler2D mask : filter_nearest_mipmap;
 uniform vec3 paint : source_color = vec3(0.8, 0.6, 0.18);
 uniform float alpha = 1.0;
 
+
+// Własne light() w highp (bez fp16 normalize(V + L) - czarna kostka).
+#include "res://shaders/safe_light.gdshaderinc"
+
 void fragment() {
 	vec3 c = texture(tex, UV).rgb;
 	vec2 m = texture(mask, UV).rg;
@@ -14,4 +18,5 @@ void fragment() {
 	ALBEDO = mix(c, p, m.r);
 	ROUGHNESS = mix(0.85, 0.4, m.r);
 	METALLIC = 0.0;
+	safe_specular = 0.5;
 }
