@@ -14,6 +14,9 @@ extends SceneTree
 ##   - ręce obrócone o 60° wokół punktu między nimi (nie wokół środka
 ##     wieńca) -> kierownica o 60°, dłonie w tym samym miejscu wieńca
 ##     (w układzie wieńca);
+##   - prosto, 60° i 90° (chwyt niesymetryczny i 9-3): pięść wzdłuż
+##     stycznej wieńca, oś dłoni w linii przedramienia manekina (< 20°,
+##     _check_grip);
 ##   - zapis powtórki = wyświetlane pozy;
 ##   - przejście płynne (bez skoku > 20% drogi na krok);
 ##   - puszczenie -> dłoń wraca na kontroler (DummyHand w pozie spoczynkowej,
@@ -40,6 +43,7 @@ const DT := 1.0 / 120.0
 var arm_wrist: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]      # układ auta (fizyka)
 var drawn_wrist: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]    # układ auta (interpolowany)
 var drawn_pose: Array[Transform3D] = [Transform3D(), Transform3D()]
+var arm_elbow: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]      # układ auta (fizyka)
 var moving_err := 0.0
 var moving_n := 0
 var moving_err_still := 0.0           # poza przejściem chwyt/puszczenie
@@ -81,6 +85,8 @@ func _on_skel() -> void:
 	for k in range(2):
 		var b := pd.skel.find_bone("hand.L" if k == 0 else "hand.R")
 		arm_wrist[k] = inv_phys * (pd.skel.global_transform * pd.skel.get_bone_global_pose(b).origin)
+		var fb := pd.skel.find_bone("forearm.L" if k == 0 else "forearm.R")
+		arm_elbow[k] = inv_phys * (pd.skel.global_transform * pd.skel.get_bone_global_pose(fb).origin)
 		var dh: Node3D = main._dummy_hands[k]
 		drawn_pose[k] = inv_draw * dh.global_transform * main._dummy_hand_xf[k].affine_inverse()
 		drawn_wrist[k] = inv_draw * (dh.global_transform * PlayerDummy.MESH_WRIST)
@@ -92,6 +98,37 @@ func _on_skel() -> void:
 				moving_err_still = maxf(moving_err_still, e)
 		moving_n += 1
 
+
+## Dłoń k na wieńcu (zgłoszenie z gogli 2026-12-20: "wyrównać
+## z przedramieniem ... inaczej to nienaturalnie wykręcone dłonie"):
+## (a) pięść obejmuje rurkę - oś Y pozy (oś "tunelu" pięści: siatka zgięta
+## wokół Y kontrolera, PlayerDummy.HAND_OFFSET) wzdłuż stycznej wieńca,
+## najwyżej o WheelHands.MAX_TILT_DEG odchylona; (b) oś dłoni (środek
+## chwytu -> nadgarstek) w linii przedramienia manekina z kości po IK
+## (łokieć -> nadgarstek), < 20° (strict: chwyt 9-3; inaczej z nadmiarem
+## ponad odchylenie pięści, gdy przedramię biegnie wzdłuż rurki).
+func _check_grip(k: int, m: String, where: String, strict := false) -> void:
+	var s := "L" if k == 0 else "R"
+	var dp: Transform3D = drawn_pose[k]
+	var q := (dp.origin - c) - ax * (dp.origin - c).dot(ax)
+	var tan := ax.cross(q.normalized())
+	var ty := absf(dp.basis.y.normalized().dot(tan))
+	var tilt := rad_to_deg(acos(clampf(ty, -1.0, 1.0)))
+	_check(tilt < WheelHands.MAX_TILT_DEG + 1.0,
+			"%s %s: pięść %s wzdłuż stycznej wieńca (odchylenie %.1f°)" % [m, where, s, tilt])
+	var hand := dp.origin - drawn_wrist[k]
+	var fore := arm_wrist[k] - arm_elbow[k]
+	var ang := rad_to_deg(hand.angle_to(fore))
+	# Przedramię wzdłuż rurki bardziej, niż pozwala odchylenie pięści
+	# (MAX_TILT_DEG), nie da się przedłużyć dłonią bez wyjmowania wieńca
+	# z pięści - wtedy dopuszczalna reszta = nadmiar (poza chwytem 9-3).
+	var along := rad_to_deg(asin(clampf(absf(tan.dot(fore.normalized())), 0.0, 1.0)))
+	var lim := 20.0 if strict else maxf(20.0, along - WheelHands.MAX_TILT_DEG + 2.0)
+	_check(ang < lim, "%s %s: dłoń %s w linii przedramienia (kąt %.1f°, przedramię %.0f° od płaszczyzny chwytu, próg %.0f°)" % [m, where, s, ang, along, lim])
+	# Model łokcia WheelHands = łokieć z IK manekina.
+	var arm: Dictionary = main._hands.arms[k]
+	var pe := PlayerDummy.elbow_at(arm["shoulder"], arm_wrist[k], arm["pole"], arm["upper"], arm["fore"], arm["stretch_max"])
+	_check(pe.distance_to(arm_elbow[k]) < 0.005, "%s %s: łokieć %s z PlayerDummy.elbow_at = łokieć IK (%.4f m)" % [m, where, s, pe.distance_to(arm_elbow[k])])
 
 ## Kontroler k w pozie (układ auta) -> węzeł kontrolera względem origin
 ## (origin = auto * seat, jak w jeździe w goglach).
@@ -256,17 +293,7 @@ func _physics_process(_d: float) -> bool:
 					_check(tgt.distance_to(want) < 0.001, "%s: cel IK %s = nadgarstek wyświetlanej dłoni (%.4f m)" % [m, s, tgt.distance_to(want)])
 					_check(arm_wrist[k].distance_to(drawn_wrist[k]) < 0.03,
 							"%s: ramię %s dochodzi do dłoni na wieńcu (%.3f m)" % [m, s, arm_wrist[k].distance_to(drawn_wrist[k])])
-					# Orientacja: chwyt "z boku" (Z kontrolera wzdłuż osi kolumny
-					# do kierowcy, X prawej na zewnątrz wieńca, lewej do środka)
-					# obrócony o WheelHands.GRIP_TWIST_DEG wokół rurki w stronę
-					# kierowcy (grzbiet dłoni do kierowcy).
-					var e := ((dp.origin - c) - ax * (dp.origin - c).dot(ax)).normalized()
-					var x0 := e * (1.0 if k == 1 else -1.0)
-					var tw := deg_to_rad(WheelHands.GRIP_TWIST_DEG)
-					var wz := ax * cos(tw) - x0 * sin(tw)
-					var wx := x0 * cos(tw) + ax * sin(tw)
-					_check(dp.basis.z.normalized().dot(wz) > 0.99 and dp.basis.x.normalized().dot(wx) > 0.99,
-							"%s: dłoń %s ułożona na wieńcu (Z·oczekiwana %.2f, X·oczekiwana %.2f)" % [m, s, dp.basis.z.normalized().dot(wz), dp.basis.x.normalized().dot(wx)])
+					_check_grip(k, m, "prosto")
 					on_wheel0[k] = _wheel_node().global_transform.affine_inverse() * (car.global_transform * main._hands.pose[k].origin)
 				# Zapis powtórki = wyświetlane pozy.
 				main.race_state = main.Race.RACING
@@ -295,6 +322,22 @@ func _physics_process(_d: float) -> bool:
 				_check(worst < 0.005, "%s: dłonie w tym samym miejscu wieńca po obrocie (%.4f m)" % [m, worst])
 				var rd := _rim_dist(drawn_pose[1].origin)
 				_check(rd.x < 0.01, "%s: po obrocie prawa dłoń na wieńcu (%.4f m)" % [m, rd.x])
+				for k in range(2):
+					_check_grip(k, m, "60°")
+				stage = 8
+				stage_t = 0
+		8:
+			# Dalej do 90°.
+			var th := deg_to_rad(60.0 + 30.0 * minf(stage_t / 20.0, 1.0))
+			var mid := (p0[0] + p0[1]) * 0.5
+			var rot := Basis(ax, -th)
+			for k in range(2):
+				_put(k, Transform3D(rot * cb, mid + rot * (p0[k] - mid)))
+			_game_step(true, true)
+			if stage_t > 30:
+				_check(absf(car.steering_wheel_deg - 90.0) < 1.0, "%s: kierownica obrócona o 90° (%.1f°)" % [m, car.steering_wheel_deg])
+				for k in range(2):
+					_check_grip(k, m, "90°")
 				stage = 3
 				stage_t = 0
 		3:
@@ -315,6 +358,33 @@ func _physics_process(_d: float) -> bool:
 			if stage_t > 20:
 				_check(not main._hands.held[1] and main._dummy_hands[1].transform.is_equal_approx(main._dummy_hand_xf[1]),
 						"%s: ręka przy środku wieńca zostaje na kontrolerze" % m)
+				stage = 9
+				stage_t = 0
+		9:
+			# Chwyt "za kwadrans trzecia" jak w hands_shot (kontrolery 8 cm
+			# bliżej kierowcy i 5 cm na zewnątrz wieńca na 9:00 i 3:00),
+			# kierownica prosto, potem ręce obrócone wokół środka o 60° i 90°.
+			# Wieniec po puszczeniu wraca do zera (AirWheel.center_rate).
+			var th := 0.0
+			if stage_t > 40:
+				th = deg_to_rad(minf((stage_t - 40) / 30.0, 1.0) * 60.0)
+			if stage_t > 100:
+				th = deg_to_rad(60.0 + minf((stage_t - 100) / 15.0, 1.0) * 30.0)
+			for k in range(2):
+				var a := (PI if k == 0 else 0.0) - th
+				var er := r * cos(a) + u * sin(a)
+				_put(k, Transform3D(Basis(ax, -th) * Basis(r, u, ax), c + er * (R + 0.05) + ax * 0.08))
+			_game_step(stage_t > 2, stage_t > 2)
+			if stage_t == 38 or stage_t == 98 or stage_t == 130:
+				var where := "9-3 prosto" if stage_t == 38 else ("9-3 60°" if stage_t == 98 else "9-3 90°")
+				for k in range(2):
+					_check_grip(k, m, where, true)
+			if stage_t > 130:
+				stage = 10
+				stage_t = 0
+		10:
+			_game_step(false, false)
+			if stage_t > 60:
 				stage = 7
 				stage_t = 0
 		7:
@@ -361,8 +431,8 @@ func _physics_process(_d: float) -> bool:
 				# (cel IK jedzie ~2 cm na krok fizyki) IK bywa krok za celem.
 				_check(moving_n > 10 and moving_err_still < 0.01,
 						"%s: 30 m/s - ramię przy narysowanej dłoni (najgorzej %.3f m, %d klatek)" % [m, moving_err_still, moving_n])
-				# 4 cm: przy chwycie obróconym o GRIP_TWIST_DEG nadgarstek w przejściu
-				# 0,1 s jedzie dalej niż przy dawnym (było 3 cm, wychodzi ~3,3).
+				# 4 cm: przy dłoni wyrównanej z przedramieniem nadgarstek w przejściu
+				# 0,1 s jedzie dalej niż przy chwycie "z boku" (było 3 cm).
 				_check(moving_err < 0.04, "%s: 30 m/s - w przejściu chwyt/puszczenie najwyżej %.3f m" % [m, moving_err])
 				car.freeze = true
 				car.linear_velocity = Vector3.ZERO

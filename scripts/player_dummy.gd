@@ -203,6 +203,55 @@ func set_replay(on: bool) -> void:
 		replay_hands.clear()
 
 
+## Biegun IK ramienia k w układzie manekina (łokieć w dół i na zewnątrz,
+## pod barkiem).
+static func pole_local(k: int) -> Vector3:
+	return Vector3((-1.0 if k == 0 else 1.0) * 0.6, 0.0, 0.2)
+
+
+## Dane ramienia k w układzie rodzica (gra: auto) dla WheelHands (oś dłoni
+## wzdłuż przedramienia): bark, biegun, długości kości ramienia
+## i przedramienia przy skali 1. {} bez szkieletu.
+func arm_rig(k: int) -> Dictionary:
+	if skel == null or k >= _upper.size() or _upper[k] < 0:
+		return {}
+	var ua := _upper[k]
+	var fa := skel.find_bone("forearm." + ("L" if k == 0 else "R"))
+	var hd := _hand[k]
+	if fa < 0 or hd < 0:
+		return {}
+	var par := get_parent() as Node3D
+	var inv := par.global_transform.affine_inverse() if par else Transform3D()
+	var sh := skel.global_transform * skel.get_bone_global_pose(skel.get_bone_parent(ua)) * skel.get_bone_rest(ua).origin
+	return {"shoulder": inv * sh, "pole": transform * pole_local(k),
+			"upper": skel.get_bone_rest(fa).origin.length(),
+			"fore": skel.get_bone_rest(hd).origin.length(),
+			"stretch_max": ARM_STRETCH_MAX}
+
+
+## Łokieć dwóch kości jak w update (TwoBoneIK3D z biegunem, wydłużenie
+## ramienia do ARM_STRETCH_MAX): bark s, nadgarstek w, biegun p, długości
+## kości a (ramię), b (przedramię). Za daleko - łańcuch prosty, łokieć na
+## linii bark - nadgarstek.
+static func elbow_at(s: Vector3, w: Vector3, p: Vector3, a: float, b: float,
+		stretch_max := ARM_STRETCH_MAX) -> Vector3:
+	var sw := w - s
+	var d := sw.length()
+	if d < 1e-5:
+		return s
+	var dir := sw / d
+	var st := clampf(d / maxf(a + b, 0.1), 1.0, stretch_max)
+	var a2 := a * st
+	var b2 := b * st
+	if d >= a2 + b2 - 1e-6:
+		return s + dir * a2
+	var ca := clampf((a2 * a2 + d * d - b2 * b2) / (2.0 * a2 * d), -1.0, 1.0)
+	var n := (p - s) - dir * (p - s).dot(dir)
+	if n.length_squared() < 1e-10:
+		n = dir.cross(Vector3.RIGHT)
+	return s + dir * (a2 * ca) + n.normalized() * (a2 * sqrt(1.0 - ca * ca))
+
+
 ## Długość ramienia (bark - nadgarstek, wyprost) [m]; k: 0 lewe, 1 prawe.
 func arm_length(k: int) -> float:
 	return _arm_len[k] if k < _arm_len.size() else 0.0
@@ -240,8 +289,7 @@ func update(throttle: float, brake: float, delta: float, clutch := 0.0) -> void:
 				var hs := 1.0 if _replay else 0.001
 				skel.set_bone_pose_scale(_hand[k], Vector3(hs, hs / stretch, hs))
 		# Łokieć w dół i na zewnątrz (strona ręki) - biegun pod barkiem.
-		var side := -1.0 if k == 0 else 1.0
-		_poles[k].global_position = global_transform * Vector3(side * 0.6, 0.0, 0.2)
+		_poles[k].global_position = global_transform * pole_local(k)
 	# Prawa stopa: na hamulec (do środka), gdy hamulec mocniejszy niż gaz;
 	# pedał wciśnięty wg spustu. Wygładzone - noga nie skacze.
 	var to_brake := 1.0 if brake > throttle + 0.05 else 0.0
